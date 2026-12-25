@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Foreground of the adaptive launcher icon: the CASLA Kiểm kê mark (white open "A" inside four
+     gold scanner corners, star above). Same geometry as assets/brand/casla-kiemke-icon.svg; all of
+     it lies inside the central 66% that every launcher mask keeps. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <path
+        android:fillColor="#C39C56"
+        android:pathData="M134,144H190V162H152V198H134Z M378,144V198H360V162H322V144Z M378,368H322V350H360V314H378Z M134,368V314H152V350H190V368Z" />
+    <path
+        android:fillColor="#D8BD95"
+        android:pathData="M256,116L263,137L284,144L263,151L256,172L249,151L228,144L249,137Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M256,186L342,335L305,335L256,250L207,335L170,335Z" />
+</vector>

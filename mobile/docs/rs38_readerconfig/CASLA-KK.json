@@ -1,0 +1,340 @@
+{
+  "mFormattingList": [],
+  "mNotification": {
+    "ReaderBeep": 1,
+    "TimeoutBeep": 0,
+    "enableVibrator": false,
+    "ledDuration": 0,
+    "vibrationCounter": 1
+  },
+  "mOutput": {
+    "autoEnterChar": 1,
+    "autoEnterWay": 1,
+    "clearPreviousData": false,
+    "enableCopyOnly": false,
+    "enableIntentviaStartActivity": false,
+    "enableKeyboardEmulation": 0,
+    "enableSendControlCharactersasEvents": false,
+    "keyEventCharDelay": 0,
+    "keyEventOptimizationMode": 0,
+    "showCodeLen": false,
+    "showCodeType": false,
+    "szCharsetName": "utf-8",
+    "szCustomIntentAction": "com.cipherlab.barcodebaseapi.PASS_DATA_2_APP",
+    "szCustomIntentDecodeData": "Decoder_Data",
+    "szPrefixCode": "",
+    "szStartActivityClassName": "",
+    "szStartActivityPackageName": "",
+    "szSuffixCode": "",
+    "timeoutBetweenInputMethod": 0,
+    "useDelim": "\u0000"
+  },
+  "mPackage": "vn.casla.casla_asset",
+  "mPreference": {
+    "addonSecurityLevel": 10,
+    "aimerMode": 3,
+    "centerDecoding": false,
+    "centerDecodingTolerance": -1,
+    "decodingAimingPattern": true,
+    "decodingAimingPowerLevel": 10,
+    "decodingIllumination": true,
+    "decodingIlluminationPowerLevel": 10,
+    "displayMode": false,
+    "dpmMode": -1,
+    "interCharGapSize": 0,
+    "laserOnTime": 3000,
+    "multiDecodeFullRead": true,
+    "multiDecodeMode": false,
+    "multiDecodeNumber": 1,
+    "negativeBarcodes": 0,
+    "pickListMode": false,
+    "quiteZoneLevel1D": 1,
+    "redundancyLevel": 1,
+    "scanAngle": 0,
+    "securityLevel": 0,
+    "sensitivityLevel": -1,
+    "timeoutAimMode": 3000,
+    "timeoutBetweenSameSymbol": 1000,
+    "timeoutFilterDuplicate": 0,
+    "timeoutPresentationMode": 900000,
+    "transmitCodeIdChar": 0,
+    "triggerMode": 0
+  },
+  "mProfile": "CASLA-KK",
+  "mProfileEnable": true,
+  "mReaderID": 20,
+  "mSymbology": {
+    "australianpostal": {
+      "enable": true
+    },
+    "aztec": {
+      "enable": true,
+      "inverseType": 0,
+      "mirrorImage": 0
+    },
+    "chinese2of5": {
+      "enable": true,
+      "length1": 11,
+      "length2": 11
+    },
+    "codabar": {
+      "clsiEditing": false,
+      "enable": true,
+      "length1": 4,
+      "length2": 55,
+      "notisEditingType": 0,
+      "securityLevel": 1,
+      "transmitCheckDigit": true,
+      "verifyCheckDigit": 0
+    },
+    "code11": {
+      "enable": true,
+      "length1": 4,
+      "length2": 55,
+      "numberOfCheckDigits": 0,
+      "securityLevel": -1,
+      "transmitCheckDigit": false
+    },
+    "code128": {
+      "enable": true,
+      "length1": 0,
+      "length2": 55,
+      "securitylevel": 1
+    },
+    "code39": {
+      "asteriskAsDataCharacters": false,
+      "checkDigitVerification": false,
+      "code32TransmitCheckDigit": false,
+      "convertToCode32": false,
+      "convertToCode32Prefix": false,
+      "enable": true,
+      "fullASCII": false,
+      "length1": 1,
+      "length2": 55,
+      "reducedQuietZone": false,
+      "securityLevel": 0,
+      "transmitCheckDigit": false,
+      "transmitStartStop": false
+    },
+    "code93": {
+      "enable": true,
+      "length1": 4,
+      "length2": 55
+    },
+    "composite": {
+      "enableCc_AB": false,
+      "enableCc_C": true,
+      "enableEmulationMode": false,
+      "enableTlc39": false,
+      "enableUpcMode": 1
+    },
+    "datamatrix": {
+      "applicationIdentifierMark1": "",
+      "applicationIdentifierMark2": "",
+      "enable": true,
+      "enableApplicationIdentifier": false,
+      "fieldSeparator": "",
+      "inverseType": 0,
+      "mirrorImage": 0,
+      "rectangular": true,
+      "square": true
+    },
+    "dot": {
+      "enable": false,
+      "inverseType": 0,
+      "mirrorImage": 0,
+      "prioritize": false
+    },
+    "dutchpostal": {
+      "enable": true
+    },
+    "ean13": {
+      "addon2": 0,
+      "addon5": 0,
+      "booklandISBNFormat": 0,
+      "convertToISBN": false,
+      "convertToISSN": false,
+      "enable": true,
+      "securityLevel": -1,
+      "transmitCheckDigit": true
+    },
+    "ean8": {
+      "addon2": 0,
+      "addon5": 0,
+      "convertToEan13": false,
+      "enable": true,
+      "transmitCheckDigit": true
+    },
+    "gs1128": {
+      "applicationIdentifierMark1": "",
+      "applicationIdentifierMark2": "",
+      "enable": true,
+      "enableApplicationIdentifier": false,
+      "fieldSeparator": ""
+    },
+    "gs1databar14": {
+      "convertToUpcEan": false,
+      "enable": true,
+      "securityLevel": 1,
+      "selectionCodeID": -1,
+      "transmitApplicationId": false,
+      "transmitCheckDigit": false
+    },
+    "gs1databarexpanded": {
+      "enable": true,
+      "fieldSeparator": "",
+      "securityLevel": 1,
+      "selectionCodeID": 0
+    },
+    "gs1databarlimited": {
+      "convertToUpcEan": false,
+      "enable": true,
+      "securityLevel": 3,
+      "selectionCodeID": -1,
+      "transmitApplicationId": false,
+      "transmitCheckDigit": false
+    },
+    "hanxin": {
+      "enable": false,
+      "inverseType": 0
+    },
+    "industrial2of5": {
+      "enable": true,
+      "length1": 4,
+      "length2": 55,
+      "startStopSelection": -1,
+      "transmitCheckDigit": false,
+      "verifyCheckDigit": false
+    },
+    "interleaved2of5": {
+      "checkDigitVerification": 0,
+      "convertToEan13": false,
+      "enable": true,
+      "length1": 4,
+      "length2": 55,
+      "securityLevel": 1,
+      "startStopSelection": -1,
+      "transmitCheckDigit": false
+    },
+    "isbt128": {
+      "concatenation": 2,
+      "concatenationRedundancy": 10,
+      "enable": true
+    },
+    "japanpostal": {
+      "enable": true
+    },
+    "korean3of5": {
+      "enable": false
+    },
+    "laetus": {
+      "enable": false
+    },
+    "matrix2of5": {
+      "checkDigitVerification": false,
+      "enable": true,
+      "length1": 4,
+      "length2": 55,
+      "redundancy": false,
+      "startStopSelection": -1,
+      "transmitCheckDigit": false
+    },
+    "maxicode": {
+      "enable": true
+    },
+    "micropdf417": {
+      "code128Emulation": false,
+      "enable": false
+    },
+    "microqr": {
+      "enable": true
+    },
+    "mrz": {
+      "enable": false,
+      "mode": 11
+    },
+    "msi": {
+      "checkDigitAlgorithm": 1,
+      "checkDigitOption": 0,
+      "enable": true,
+      "length1": 4,
+      "length2": 55,
+      "transmitCheckDigit": false
+    },
+    "pdf417": {
+      "enable": true
+    },
+    "pharmacode": {
+      "enable": false,
+      "transmitCheckDigit": false
+    },
+    "plessey": {
+      "convertUKPlessey": false,
+      "enable": false,
+      "length1": -1,
+      "length2": -1,
+      "transmitCheckDigit": false,
+      "unconventionalStop": false
+    },
+    "qrcode": {
+      "enable": true,
+      "inverseType": 0,
+      "mirrorImage": 0
+    },
+    "telepen": {
+      "enable": false,
+      "encoding": 2,
+      "format": 0,
+      "length1": -1,
+      "length2": -1
+    },
+    "triopticcode39": {
+      "enable": false
+    },
+    "ucccoupon": {
+      "couponReport": 2,
+      "enable": false
+    },
+    "ukpostal": {
+      "enable": true,
+      "transmitCheckDigit": true
+    },
+    "upca": {
+      "addon2": 0,
+      "addon5": 0,
+      "convertToEan13": false,
+      "enable": true,
+      "transmitCheckDigit": true,
+      "transmitSystemNumber": 1
+    },
+    "upce": {
+      "addon2": 0,
+      "addon5": 0,
+      "convertToUpcA": false,
+      "enable": true,
+      "selectionSystemNumber": -1,
+      "transmitCheckDigit": true,
+      "transmitSystemNumber": 1
+    },
+    "upce1": {
+      "addon2": 0,
+      "addon5": 0,
+      "convertToUpcA": false,
+      "enable": false,
+      "transmitCheckDigit": true,
+      "transmitSystemNumber": 1
+    },
+    "upuficspostal": {
+      "enable": true
+    },
+    "uspostal": {
+      "enablePlanet": true,
+      "enablePostnet": true,
+      "transmitCheckDigit": true
+    },
+    "uspspostal": {
+      "enable": true
+    }
+  },
+  "mVersion": 7
+}

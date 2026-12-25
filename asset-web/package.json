@@ -1,0 +1,28 @@
+{
+  "name": "casla-asset-portal",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "User-facing asset lookup portal using the CASLA design system",
+  "scripts": {
+    "dev": "vite --port 5174",
+    "dev:lan": "vite --host 0.0.0.0 --port 5174",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "lucide-react": "^0.544.0",
+    "qrcode-generator": "^2.0.4",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^5.0.4",
+    "typescript": "^5.9.3",
+    "vite": "^7.1.7",
+    "vitest": "^4.0.18"
+  }
+}

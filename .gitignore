@@ -1,0 +1,32 @@
+# Dependencies and build output
+node_modules/
+dist/
+
+# Local Cloudflare state (local D1 database lives here)
+.wrangler/
+
+# Secrets and machine-specific configuration: never commit
+.dev.vars
+.env
+.env.local
+.env.*.local
+.staging.secrets
+# Test accounts for scripts/load-test.mjs
+load-test-users*.csv
+
+# Personal Claude Code overrides
+.claude/settings.local.json
+
+# Temporary-password exports from the admin web's import page
+mat-khau-tam*.csv
+
+# Local self-signed TLS cert for admin-web LAN mode
+admin-web/.cert/
+
+# The inventory app built for browsers (npm run build:web); the Worker serves it at /web/
+backend/public/web/
+backend/public/portal/
+
+# Local runtime logs, recordings and asset label
+/logs/
+/tem-qr-mau.png

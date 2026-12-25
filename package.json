@@ -1,0 +1,20 @@
+{
+  "name": "casla-asset-local",
+  "private": true,
+  "description": "Casla Asset (Local Node.js + Supabase + simplified auth + Excel export + QLTS-style Asset Portal)",
+  "scripts": {
+    "setup": "npm --prefix backend install && npm --prefix admin-web install && npm --prefix asset-web install",
+    "dev:backend": "npm --prefix backend run dev",
+    "start:backend": "npm --prefix backend run start",
+    "dev:web": "npm --prefix admin-web run dev",
+    "dev:web:lan": "npm --prefix admin-web run dev:lan",
+    "dev:portal": "npm --prefix asset-web run dev",
+    "build:web": "node scripts/build-web.mjs",
+    "build:portal": "node scripts/build-portal.mjs",
+    "check:backend": "npm --prefix backend run typecheck && npm --prefix backend test",
+    "check:web": "npm --prefix admin-web run typecheck && npm --prefix admin-web test && npm --prefix admin-web run build",
+    "check:portal": "npm --prefix asset-web run typecheck && npm --prefix asset-web test && npm --prefix asset-web run build",
+    "check:mobile": "cd mobile && flutter analyze && flutter test",
+    "check": "npm run check:backend && npm run check:web && npm run check:portal && npm run check:mobile"
+  }
+}

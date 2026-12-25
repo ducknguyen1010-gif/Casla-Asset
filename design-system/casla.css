@@ -1,0 +1,61 @@
+/* CASLA shared web tokens. Flutter equivalents in mobile/lib/src/ui/theme.dart. */
+:root {
+  --navy: #04165c;
+  --brand-gold: #d8bd95;
+  --canvas: #f2f4f8;
+  --surface: #fff;
+  --line: #dce1eb;
+  --ink: #1b2b5b;
+  --muted: #5b6478;
+  --accent: #123594;
+  --accent-hover: var(--navy);
+  --accent-soft: #e4e9f3;
+  --on-accent: #fff;
+  --focus: #2b4aa2;
+  --radius-ctl: 8px;
+  --radius-box: 12px;
+  --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: ui-monospace, Consolas, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --canvas: #101624;
+    --surface: #192235;
+    --line: #364050;
+    --ink: #edf1ff;
+    --muted: #b0bdd6;
+    --accent: #a4beff;
+    --accent-hover: #c6d6ff;
+    --accent-soft: #233865;
+    --on-accent: #081634;
+    --focus: var(--accent);
+  }
+}
+
+dialog.casla-dialog {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  padding: min(4vw, 20px);
+  color: inherit;
+  background: transparent;
+}
+
+.casla-dialog[open] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+}
+
+.casla-dialog::backdrop {
+  background: rgb(8 22 52 / 52%);
+}
+
+body:has(.casla-dialog[open]) {
+  overflow: hidden;
+}

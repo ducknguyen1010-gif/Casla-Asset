@@ -1,0 +1,585 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import ExcelJS from 'exceljs';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createApp } from '../src/index';
+import { REPORT_TITLES } from '../src/inventory/ledger';
+import { loadConfig } from '../src/lib/config';
+import { sha256Hex } from '../src/lib/password';
+import { MemoryStore } from '../src/lib/store';
+
+let tmpDir: string;
+let store: MemoryStore;
+let app: ReturnType<typeof createApp>;
+
+async function jsonReq(method: string, url: string, body?: unknown, headers: Record<string, string> = {}) {
+  const res = await app.request(url, {
+    method,
+    headers: {
+      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...headers,
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const text = await res.text();
+  return { status: res.status, headers: res.headers, data: text ? JSON.parse(text) : null };
+}
+
+async function loginAs(identifier: string, password: string, client_type: 'admin_web' | 'mobile' | 'web' = 'admin_web') {
+  const res = await jsonReq('POST', '/auth/login', {
+    identifier,
+    password,
+    client_type,
+    device_name: 'test-device',
+  });
+  expect(res.status).toBe(200);
+  return res.data as { access_token: string; refresh_token: string; user: { id: string; identifier: string; role: string } };
+}
+
+it('chỉ yêu cầu mật khẩu khởi tạo khi chưa có quản trị viên', async () => {
+  const input = { identifier: 'admin', name: 'Admin', password: loadConfig({}).defaultAdminPassword };
+  await expect(new MemoryStore().ensureDefaultAdmin(input)).rejects.toThrow('DEFAULT_ADMIN_PASSWORD');
+  await expect(store.ensureDefaultAdmin(input)).resolves.toBe(false);
+});
+
+beforeEach(async () => {
+  tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'casla-local-test-'));
+  store = new MemoryStore();
+  await store.ensureDefaultAdmin({ identifier: 'admin', name: 'Admin', password: 'test-only-admin' });
+  const cfg = loadConfig({
+    JWT_SECRET: 'test-jwt-secret-local',
+    RELEASES_DIR: tmpDir,
+  });
+  app = createApp({ store, cfg });
+});
+
+afterAll(async () => {
+  if (tmpDir) await fs.rm(tmpDir, { recursive: true, force: true });
+});
+
+describe('Casla-Asset-Local backend API', () => {
+  it('enforces job grants, personal overrides and plant limits on current sessions', async () => {
+    const admin = await loginAs('admin', 'test-only-admin');
+    const auth = { Authorization: 'Bearer ' + admin.access_token };
+    const create = async (identifier: string) => (await jsonReq('POST', '/admin/users',
+      { identifier, name: 'Test', password: '1234', company_code: '6710' }, auth)).data.user.id;
+    const ids = [await create('job01'), await create('job02')];
+    const session = await loginAs('job01', '1234', 'web');
+    const user = { Authorization: 'Bearer ' + session.access_token };
+    await jsonReq('POST', '/admin/master-data', {
+      plants: ['6711', '6712'].map(plant => ({ company_code: '6710', company_name: 'Test', plant, plant_name: plant })),
+      statuses: [{ code: '01', name: 'OK', default_quantity: 1 }], departments: [],
+    }, auth);
+    const get = (path: string) => jsonReq('GET', path, undefined, user);
+    const post = (path: string, body: unknown) => jsonReq('POST', path, body, user);
+    const save = (body: unknown) => jsonReq('POST', '/admin/access', body, auth);
+    const policy = async () => (await jsonReq('GET', '/admin/access', undefined, auth)).data;
+    const bulk = { revision: 0, ids, group: 'staff', overrides: {}, plants: ['6710:6711'] };
+    expect((await post('/admin/access', bulk)).status).toBe(403);
+    expect((await save({ ...bulk, group: 'admin' })).status).toBe(400);
+    expect((await save({ ...bulk, plants: ['6720:6721'] })).status).toBe(400);
+    expect((await save(bulk)).status).toBe(200);
+    expect((await save(bulk)).status).toBe(409);
+    expect((await get('/inventory/master')).data.plants.map((p: {plant:string}) => p.plant)).toEqual(['6711']);
+    expect((await get('/inventory/periods')).data.companies[0].plants).toHaveLength(1);
+    expect((await get('/inventory/6712/1226/data')).status).toBe(403);
+    expect((await get('/inventory/6712/1226/records')).status).toBe(403);
+    expect((await get('/inventory/export')).status).toBe(403);
+    const label = (plant: string) => post('/inventory/print', { type: 'print', plants: [plant] });
+    expect((await label('6711')).status).toBe(403);
+    for (const operation of ['create', 'update', 'archive']) {
+      const fields = operation === 'archive' ? {} :
+        { assetName: 'Test', unit: 'Cái', departmentCode: 'BP', quantity: 1, statusCode: '01' };
+      expect((await post('/inventory/6711/1226/assets', {
+        operation, version: 1, document: 'DOC', assetCode: 'A', ...fields,
+      })).status).toBe(403);
+    }
+    const config = await policy();
+    config.groups.staff = ['view', 'print'];
+    expect((await save(config)).status).toBe(200);
+    expect((await label('6711')).status).toBe(200);
+    expect((await label('6712')).status).toBe(403);
+    expect((await post('/inventory/6711/1226/records', {})).status).toBe(403);
+    expect((await post('/inventory/6711/1226/records/abc/delete-mark', {})).status).toBe(403);
+    const assign = async (overrides: object) => save({ ids: [ids[0]], revision: (await policy()).revision, group: 'staff', overrides });
+    await assign({ print: false, create: true });
+    expect((await label('6711')).status).toBe(403);
+    expect((await get('/inventory/master')).data.rights).toEqual(['view', 'create']);
+    const newId = await create('job03');
+    const list = (await jsonReq('GET', '/admin/users', undefined, auth)).data.users;
+    for (const id of [newId, ids[1]]) expect(list.find((u: {id:string}) => u.id === id).access.rights).toEqual(['view', 'print']);
+    await assign({ view: false });
+    expect((await get('/inventory/master')).status).toBe(403);
+    const audit = await store.listAudit({ action: 'access.update', limit: 20 });
+    expect(audit.entries).toHaveLength(4);
+    expect(audit.entries[0]?.detail).not.toHaveProperty('policy');
+    expect(audit.entries[0]?.actor_user_id).toBe(admin.user.id);
+  });
+
+  it('stores policy independently, rejects stale updates and rolls back audit failures', async () => {
+    const actor = (await loginAs('admin', 'test-only-admin')).user.id;
+    const change = { identifier: 'QA' };
+    const saved = await Promise.all([1, 2].map(n => store.savePolicy(0, { n }, actor, change)));
+    expect(saved.filter(Boolean)).toHaveLength(1);
+    const current = await store.latestPolicy();
+    expect(current?.id).toBe(1);
+    await store.writeAudit({ actorUserId: actor, action: 'access.update', detail: { policy: { n: 999 } } });
+    expect(await store.latestPolicy()).toEqual(current);
+    store.writeAudit = async () => { throw new Error('audit unavailable'); };
+    await expect(store.savePolicy(1, { n: 3 }, actor, change)).rejects.toThrow('audit unavailable');
+    expect(await store.latestPolicy()).toEqual(current);
+  });
+
+  it('serves /health', async () => {
+    const res = await jsonReq('GET', '/health');
+    expect(res.status).toBe(200);
+    expect(res.data).toEqual({ ok: true, mode: 'local-supabase' });
+  });
+
+  it('logs in, refreshes without rotation, and changes password', async () => {
+    const bad = await jsonReq('POST', '/auth/login', { identifier: 'admin', password: 'wrong' });
+    expect(bad.status).toBe(401);
+
+    const session = await loginAs('ADMIN', 'test-only-admin', 'admin_web');
+    expect(session.user.identifier).toBe('admin');
+
+    const refreshed = await jsonReq('POST', '/auth/refresh', {
+      refresh_token: session.refresh_token,
+      pending_rows: 3,
+    });
+    expect(refreshed.status).toBe(200);
+    expect(refreshed.data.refresh_token).toBe(session.refresh_token);
+
+    const changed = await jsonReq(
+      'POST',
+      '/auth/change-password',
+      { old_password: 'test-only-admin', new_password: 'newpass' },
+      { Authorization: `Bearer ${session.access_token}` },
+    );
+    expect(changed.status).toBe(200);
+
+    const oldLogin = await jsonReq('POST', '/auth/login', { identifier: 'admin', password: 'test-only-admin' });
+    expect(oldLogin.status).toBe(401);
+    const newLogin = await loginAs('admin', 'newpass');
+    expect(newLogin.user.role).toBe('admin');
+  });
+
+  it('manages users, import, and protects the last admin', async () => {
+    const admin = await loginAs('admin', 'test-only-admin');
+    const auth = { Authorization: `Bearer ${admin.access_token}` };
+
+    const demoteSelf = await jsonReq('PATCH', `/admin/users/${admin.user.id}`, { role: 'user' }, auth);
+    expect(demoteSelf.status).toBe(409);
+    expect(demoteSelf.data.error.code).toBe('last_admin');
+
+    const created = await jsonReq(
+      'POST',
+      '/admin/users',
+      { identifier: 'nv001', name: 'Nguyễn Văn A', role: 'user', company_code: '6710', password: '1234' },
+      auth,
+    );
+    expect(created.status).toBe(201);
+
+    // Underscore wildcard safety check
+    const underscore = await jsonReq(
+      'POST',
+      '/admin/users',
+      { identifier: 'nv_01', name: 'User Underscore', role: 'user', company_code: '6710', password: '1234' },
+      auth,
+    );
+    expect(underscore.status).toBe(201);
+
+    const imported = await jsonReq(
+      'POST',
+      '/admin/users/import',
+      {
+        update_existing: true,
+        users: [
+          { identifier: 'nv001', name: 'Nguyễn Văn A Updated', role: 'user', company_code: '6710', password: '9999' },
+          { identifier: 'nv002', name: 'Trần Thị B', role: 'user', company_code: '6720', password: '5678' },
+        ],
+      },
+      auth,
+    );
+    expect(imported.status).toBe(200);
+    expect(imported.data.summary).toEqual({ created: 1, updated: 1, unchanged: 0, exists: 0, rejected: 0 });
+
+    // Import must not overwrite existing user password
+    const nv1 = await loginAs('nv001', '1234', 'mobile');
+    expect(nv1.user.identifier).toBe('nv001');
+  });
+
+  it('uploads master data and DataKK book, supports ETag 304, writes rows, marks deleted, and exports valid Excel', async () => {
+    const admin = await loginAs('admin', 'test-only-admin');
+    const adminAuth = { Authorization: `Bearer ${admin.access_token}` };
+
+    const masterRes = await jsonReq(
+      'POST',
+      '/admin/master-data',
+      {
+        plants: [
+          { company_code: '6710', company_name: 'Casla 1', plant: '6711', plant_name: 'Nhà máy 1' },
+          { company_code: '6720', company_name: 'Casla 2', plant: '6721', plant_name: 'Nhà máy 2' },
+        ],
+        statuses: [
+          { code: '01', name: 'Đang sử dụng', default_quantity: 1 },
+          { code: '02', name: 'Hỏng', default_quantity: 0 },
+        ],
+        departments: [{ plant: '6711', code: 'BP01', name: 'Sản xuất' }],
+      },
+      adminAuth,
+    );
+    expect(masterRes.status).toBe(200);
+
+    await jsonReq(
+      'POST',
+      '/admin/users',
+      { identifier: 'taker1', name: 'Người KK', role: 'user', company_code: '6710', password: '1234' },
+      adminAuth,
+    );
+    const taker = await loginAs('taker1', '1234', 'mobile');
+    const takerAuth = { Authorization: `Bearer ${taker.access_token}` };
+
+    // Filtered master data for taker (company 6710 only)
+    const master = await jsonReq('GET', '/inventory/master', undefined, takerAuth);
+    expect(master.status).toBe(200);
+    expect(master.data.plants).toHaveLength(1);
+    expect(master.data.plants[0].plant).toBe('6711');
+
+    // Forbidden plant
+    const forbidden = await jsonReq('GET', '/inventory/6721/1226/data', undefined, takerAuth);
+    expect(forbidden.status).toBe(403);
+
+    // Missing book returns created: true
+    const missing = await jsonReq('GET', '/inventory/6711/1226/data', undefined, takerAuth);
+    expect(missing.status).toBe(200);
+    expect(missing.data.created).toBe(true);
+
+    // Upload DataKK book
+    const bookValues = [
+      ['Chứng từ kiểm kê', 'Kỳ', 'Mã BP sử dụng', 'BP sử dụng', 'Mã Tài Sản', 'Tên tài sản', 'ĐVT', 'SL sổ sách', 'Trạng thái'],
+      ['DOC001', '1226', 'BP01', 'Sản xuất', 'TS001', 'Máy cắt', 'Cái', 2, '01 - Đang sử dụng'],
+    ];
+    const upBook = await jsonReq('PUT', '/admin/books/6711/1226', { values: bookValues }, adminAuth);
+    expect(upBook.status).toBe(200);
+    expect(upBook.data.row_count).toBe(1);
+
+    const book = await jsonReq('GET', '/inventory/6711/1226/data', undefined, takerAuth);
+    expect(book.status).toBe(200);
+    expect(book.data.values).toEqual(bookValues);
+    const etag = book.headers.get('ETag');
+    expect(etag).toBeTruthy();
+
+    const notMod = await app.request('/inventory/6711/1226/data', {
+      headers: { ...takerAuth, 'If-None-Match': etag! },
+    });
+    expect(notMod.status).toBe(304);
+
+    // Write records + duplicate idempotency
+    const record1 = {
+      transaction_id: 'PDA1-20261222100000-000001',
+      document: 'DOC001',
+      department_code: 'BP01',
+      department_name: 'Sản xuất',
+      asset_code: 'TS001',
+      asset_name: 'Máy cắt',
+      unit: 'Cái',
+      book_quantity: 2,
+      counted_quantity: 2,
+      status: '01 - Đang sử dụng',
+      note: 'OK',
+      performed_date: '22/12/2026',
+      performed_time: '10:00:00',
+      device: 'Zebra-TC26',
+    };
+    const record2 = { ...record1, transaction_id: 'PDA1-20261222100001-000002', asset_code: 'TS002', counted_quantity: 1 };
+
+    const write1 = await jsonReq('POST', '/inventory/6711/1226/records', { records: [record1, record2] }, takerAuth);
+    expect(write1.status).toBe(200);
+    expect(write1.data.results).toEqual([
+      { transaction_id: record1.transaction_id, status: 'written' },
+      { transaction_id: record2.transaction_id, status: 'written' },
+    ]);
+
+    const writeDup = await jsonReq('POST', '/inventory/6711/1226/records', { records: [record1] }, takerAuth);
+    expect(writeDup.data.results).toEqual([{ transaction_id: record1.transaction_id, status: 'duplicate' }]);
+
+    // Mark record2 deleted
+    const mark = await jsonReq(
+      'POST',
+      `/inventory/6711/1226/records/${record2.transaction_id}/delete-mark`,
+      { device: 'Zebra-TC26' },
+      takerAuth,
+    );
+    expect(mark.status).toBe(200);
+    expect(mark.data.status).toBe('marked');
+
+    // v2 records include deleted mark; legacy omits deleted row
+    const recsV2 = await jsonReq('GET', '/inventory/6711/1226/records?layout=2', undefined, takerAuth);
+    expect(recsV2.data.values).toHaveLength(3);
+    expect(recsV2.data.values[0]).toEqual(REPORT_TITLES);
+    expect(recsV2.data.values[2][12]).toBe('X');
+
+    const recsLegacy = await jsonReq('GET', '/inventory/6711/1226/records', undefined, takerAuth);
+    expect(recsLegacy.data.values).toHaveLength(2);
+
+    // Report summary
+    const summaries = await jsonReq('GET', '/admin/reports', undefined, adminAuth);
+    expect(summaries.data.reports).toHaveLength(1);
+    expect(summaries.data.reports[0]).toMatchObject({
+      plant: '6711',
+      period: '1226',
+      rows: 2,
+      active_rows: 1,
+      deleted_rows: 1,
+    });
+
+    // User-facing merged periods endpoint
+    const periodsRes = await jsonReq('GET', '/inventory/periods', undefined, takerAuth);
+    expect(periodsRes.status).toBe(200);
+    expect(periodsRes.data.periods).toHaveLength(1);
+    expect(periodsRes.data.periods[0]).toMatchObject({
+      plant: '6711',
+      plant_name: 'Nhà máy 1',
+      company_code: '6710',
+      company_name: 'Casla 1',
+      period: '1226',
+      book_rows: 1,
+      counted_rows: 2,
+      active_counted_rows: 1,
+      deleted_rows: 1,
+    });
+    expect(periodsRes.data.companies).toEqual([
+      {
+        company_code: '6710',
+        company_name: 'Casla 1',
+        plants: [{ plant: '6711', plant_name: 'Nhà máy 1' }],
+      },
+    ]);
+
+    // Export Excel and verify workbook content
+    const exportRes = await app.request('/admin/reports/6711/1226/export', { headers: adminAuth });
+    expect(exportRes.status).toBe(200);
+    expect(exportRes.headers.get('Content-Disposition')).toContain('BBKK-6711-1226.xlsx');
+
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(await exportRes.arrayBuffer());
+    const ws = wb.getWorksheet('Mẫu BBKK');
+    expect(ws).toBeDefined();
+    expect(ws!.rowCount).toBe(3);
+    expect(ws!.getRow(1).getCell(1).value).toBe('STT');
+    expect(ws!.getRow(1).getCell(21).value).toBe('Người xóa');
+    expect(ws!.getRow(2).getCell(5).value).toBe('TS001');
+    expect(ws!.getRow(2).getCell(18).value).toBe('taker1');
+    expect(ws!.getRow(3).getCell(13).value).toBe('X');
+
+    // Asset media endpoint
+    await store.upsertAssetMedia([
+      { asset_code: 'TS001', image_url: '/asset-images/cnc-machine.jpg', caption: 'Máy cắt', updated_at: Date.now() },
+    ]);
+    const mediaRes = await jsonReq('GET', '/inventory/media', undefined, takerAuth);
+    expect(mediaRes.status).toBe(200);
+    expect(mediaRes.data.media.TS001.image_url).toBe('/asset-images/cnc-machine.jpg');
+
+    // Scoped exports: period, quarter, year, range
+    for (const [qs, expectedName] of [
+      ['scope=period&plant=6711&period=1226', 'BaoCao-KKTS-6711-1226.xlsx'],
+      ['scope=quarter&plant=6711&quarter=4&year=2026', 'BaoCao-KKTS-6711-Q4-2026.xlsx'],
+      ['scope=year&plant=ALL&year=2026', 'BaoCao-KKTS-ALL-Nam-2026.xlsx'],
+      ['scope=range&plant=6711&from_period=0126&to_period=1226', 'BaoCao-KKTS-6711-0126-1226.xlsx'],
+    ] as const) {
+      const res = await app.request(`/inventory/export?${qs}`, { headers: takerAuth });
+      expect(res.status).toBe(200);
+      expect(res.headers.get('Content-Disposition')).toContain(expectedName);
+      const swb = new ExcelJS.Workbook();
+      await swb.xlsx.load(await res.arrayBuffer());
+      expect(swb.getWorksheet('Tổng hợp')).toBeDefined();
+      expect(swb.getWorksheet('Chi tiết BBKK')?.rowCount).toBe(3);
+    }
+
+    // Invalid range (from > to) returns 400
+    const badRange = await app.request('/inventory/export?scope=range&plant=ALL&from_period=1226&to_period=0326', {
+      headers: takerAuth,
+    });
+    expect(badRange.status).toBe(400);
+    expect(((await badRange.json()) as { error: { code: string } }).error.code).toBe('invalid_request');
+
+    // Unauthorized company export returns 403
+    const forbiddenCompany = await app.request('/inventory/export?scope=year&company_code=6720&plant=ALL&year=2026', {
+      headers: takerAuth,
+    });
+    expect(forbiddenCompany.status).toBe(403);
+    expect(((await forbiddenCompany.json()) as { error: { code: string } }).error.code).toBe('forbidden');
+
+    // Admin exporting specific company returns CTY-<code> filename
+    const adminCompanyExport = await app.request('/inventory/export?scope=year&company_code=6710&plant=ALL&year=2026', {
+      headers: adminAuth,
+    });
+    expect(adminCompanyExport.status).toBe(200);
+    expect(adminCompanyExport.headers.get('Content-Disposition')).toContain('BaoCao-KKTS-CTY-6710-Nam-2026.xlsx');
+  });
+
+  it('scopes portal changes, keeps archived data, prevents stale writes and audits actual actor', async () => {
+    const admin = await loginAs('admin', 'test-only-admin');
+    const adminAuth = { Authorization: `Bearer ${admin.access_token}` };
+    await jsonReq('POST', '/admin/master-data', {
+      plants: [
+        { company_code: '6710', company_name: 'A', plant: '6711', plant_name: 'A' },
+        { company_code: '6720', company_name: 'B', plant: '6721', plant_name: 'B' },
+      ],
+      statuses: [{ code: '01', name: 'Đang sử dụng', default_quantity: 1 }],
+      departments: [{ plant: '6711', code: 'BP01', name: 'Xưởng' }],
+    }, adminAuth);
+    await jsonReq('POST', '/admin/users', {
+      identifier: 'editor', name: 'Editor', role: 'user', company_code: '6710', password: '1234',
+    }, adminAuth);
+    const user = await loginAs('editor', '1234', 'web');
+    const auth = { Authorization: `Bearer ${user.access_token}` };
+    const header = ['Chứng từ', 'Kỳ', 'Mã BP', 'BP', 'Mã tài sản', 'Tên', 'ĐVT', 'SL', 'TT'];
+    await jsonReq('PUT', '/admin/books/6711/1226', { values: [header] }, adminAuth);
+    const url = '/inventory/6711/1226';
+    const get = async () => (await jsonReq('GET', url + '/data?portal=1', undefined, auth)).data;
+    const post = (body: unknown) => jsonReq('POST', url + '/assets', body, auth);
+    const initial = await get();
+    const create = { operation: 'create', version: initial.version, document: 'D1', assetCode: 'A1',
+      assetName: 'Máy', departmentCode: 'BP01', unit: 'Cái', quantity: 4, statusCode: '01' };
+    expect((await jsonReq('POST', '/inventory/6721/1226/assets', create, auth)).status).toBe(403);
+    expect((await post({ ...create, quantity: -1 })).status).toBe(400);
+    expect((await post({ ...create, departmentCode: 'BAD' })).status).toBe(400);
+    const auditFailure = vi.spyOn(store, 'writeAudit').mockRejectedValueOnce(new Error('audit unavailable'));
+    expect((await post(create)).status).toBe(503);
+    auditFailure.mockRestore();
+    expect(await get()).toEqual(initial);
+    const saved = await post(create);
+    expect(saved.status).toBe(200);
+    expect((await post(create)).status).toBe(409);
+    expect((await post({ ...create, version: saved.data.version })).status).toBe(409);
+    const updated = await post({ ...create, operation: 'update', version: saved.data.version, quantity: 7 });
+    expect(updated.status).toBe(200);
+    const report = await app.request('/inventory/export?scope=period&period=1226&plant=6711', { headers: auth });
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(await report.arrayBuffer());
+    expect(wb.worksheets[0]!.getRow(5).getCell(8).value).toBe(7);
+    expect(wb.worksheets[0]!.getRow(5).getCell(10).value).toBe(0);
+    expect(wb.worksheets[0]!.getRow(5).getCell(11).value).toBe(7);
+    const archive = { operation: 'archive', document: 'D1', assetCode: 'A1', version: updated.data.version };
+    expect((await post(archive)).status).toBe(200);
+    const book = await get();
+    expect(book.values).toEqual([header]);
+    expect(book.archived).toEqual([['D1', 'A1']]);
+    expect((await post({ ...create, version: book.version })).status).toBe(409);
+    const raw = await store.getBook('6711', '1226');
+    expect(raw!.row_count).toBe(0);
+    expect(raw!.values[1]![7]).toBe(7);
+    expect((await jsonReq('GET', url + '/data', undefined, auth)).data).toEqual({ values: [header] });
+    expect((await jsonReq('GET', '/admin/audit', undefined, auth)).status).toBe(403);
+    const audit = await jsonReq('GET', '/admin/audit?action=asset.*&search=A1', undefined, adminAuth);
+    expect(audit.data.entries).toMatchObject(['archive', 'update', 'create'].map(op => ({
+      actor_identifier: 'editor', action: 'asset.' + op, detail: { plant: '6711', period: '1226', document: 'D1' },
+    })));
+  });
+
+  it('archives a whole book and restores its independently marked assets only on request', async () => {
+    const admin = await loginAs('admin', 'test-only-admin');
+    const auth = { Authorization: `Bearer ${admin.access_token}` };
+    const url = '/admin/books/6711/1226';
+    const dataUrl = '/inventory/6711/1226/data';
+    const header = ['Chứng từ', 'Kỳ', 'Mã BP', 'BP', 'Mã tài sản', 'Tên', 'ĐVT', 'SL', 'TT'];
+    const row = ['D1', '1226', 'BP01', 'Xưởng', 'A1', 'Máy', 'Cái', 4, '01', 'ghi chú'];
+    const other = ['D1', '1226', 'BP01', 'Xưởng', 'A2', 'Bàn', 'Cái', 1, '01'];
+    const upload = (values: (string | number)[][]) => jsonReq('PUT', url, { values }, auth);
+    const get = async (path: string) => (await jsonReq('GET', path, undefined, auth)).data;
+    const list = async () => (await get('/admin/archives')).entries;
+    const restore = (version: number, index: number) => jsonReq('POST', url + '/restore', { version, index }, auth);
+    await jsonReq('POST', '/admin/master-data', {
+      plants: [{ company_code: '6710', company_name: 'A', plant: '6711', plant_name: 'A' }],
+      statuses: [{ code: '01', name: 'Đang sử dụng', default_quantity: 1 }],
+      departments: [{ plant: '6711', code: 'BP01', name: 'Xưởng' }],
+    }, auth);
+    await jsonReq('POST', '/admin/users', {
+      identifier: 'viewer', name: 'Viewer', role: 'user', company_code: '6710', password: '1234',
+    }, auth);
+    const user = { Authorization: `Bearer ${(await loginAs('viewer', '1234', 'web')).access_token}` };
+    expect((await jsonReq('GET', '/admin/archives', undefined, user)).status).toBe(403);
+    expect((await jsonReq('POST', url + '/restore', { version: 1, index: 0 }, user)).status).toBe(403);
+    expect((await upload([header, row, other])).status).toBe(200);
+    expect((await upload([header, other])).status).toBe(409);
+    const original = await get(dataUrl + '?portal=1');
+    expect((await jsonReq('POST', '/inventory/6711/1226/assets', {
+      operation: 'archive', version: original.version, document: 'D1', assetCode: 'A1',
+    }, user)).status).toBe(200);
+    expect((await upload([header, row, other])).status).toBe(409);
+    expect((await upload([header, other])).status).toBe(200);
+    expect((await list())[0]).toMatchObject({ assetCode: 'A1', markedBy: 'viewer' });
+    expect((await jsonReq('DELETE', url + '?version=' + original.version, undefined, auth)).status).toBe(409);
+    expect((await jsonReq('DELETE', url, undefined, auth)).status).toBe(200);
+    expect((await jsonReq('DELETE', url, undefined, auth)).status).toBe(409);
+    expect((await upload([header, row])).status).toBe(409);
+    expect((await get('/admin/books')).books).toHaveLength(0);
+    expect((await get('/inventory/periods')).periods).toHaveLength(0);
+    expect((await get(dataUrl)).values).toEqual([]);
+    expect((await store.getBook('6711', '1226'))!.values).toHaveLength(3);
+    const hidden = await list();
+    expect(hidden).toHaveLength(2);
+    const version = hidden[0].version;
+    expect((await restore(version, 2)).status).toBe(409);
+    const failure = vi.spyOn(store, 'writeAudit').mockRejectedValueOnce(new Error('audit unavailable'));
+    expect((await restore(version, 0)).status).toBe(503);
+    failure.mockRestore();
+    expect(await list()).toEqual(hidden);
+    expect((await restore(version, 0)).status).toBe(200);
+    expect((await get(dataUrl)).values).toEqual([header, other]);
+    expect((await restore(version, 2)).status).toBe(409);
+    const [asset] = await list();
+    expect((await restore(asset.version, asset.index)).status).toBe(200);
+    expect((await get(dataUrl)).values).toEqual([header, other, row]);
+    expect((await get('/admin/books')).books[0].row_count).toBe(2);
+    expect(await list()).toEqual([]);
+    const logs = (await get('/admin/audit')).entries;
+    expect(logs.slice(0, 3)).toMatchObject([
+      { action: 'asset.restore', actor_identifier: 'admin', detail: { identifier: 'A1', marked_by: 'viewer', document: 'D1' } },
+      { action: 'book.restore', actor_identifier: 'admin', detail: { marked_by: 'admin', row_count: 1 } },
+      { action: 'book.archive', actor_identifier: 'admin', detail: { plant: '6711', period: '1226' } },
+    ]);
+  });
+
+  it('returns empty periods list before master data is uploaded', async () => {
+    const admin = await loginAs('admin', 'test-only-admin');
+    const res = await jsonReq('GET', '/inventory/periods', undefined, { Authorization: `Bearer ${admin.access_token}` });
+    expect(res.status).toBe(200);
+    expect(res.data).toEqual({ periods: [], companies: [], rights: expect.arrayContaining(['view']) });
+  });
+
+  it('publishes, serves, updates and deletes local APK releases', async () => {
+    const admin = await loginAs('admin', 'test-only-admin');
+    const auth = { Authorization: `Bearer ${admin.access_token}` };
+    const payload = Buffer.from('fake-apk-bytes-123');
+    const sha = sha256Hex(payload);
+
+    const up = await app.request(
+      `/admin/app-releases?version=1.0.0&build=10&sha256=${sha}&mandatory=false&notes=Initial`,
+      { method: 'POST', headers: { ...auth, 'Content-Type': 'application/vnd.android.package-archive' }, body: payload },
+    );
+    expect(up.status).toBe(201);
+
+    const ver = await jsonReq('GET', '/app/version');
+    expect(ver.status).toBe(200);
+    expect(ver.data.latest.build).toBe(10);
+
+    const dl = await app.request('/app/download/casla-kiemke-1.0.0-10.apk');
+    expect(dl.status).toBe(200);
+    expect(Buffer.from(await dl.arrayBuffer())).toEqual(payload);
+
+    const del = await jsonReq('DELETE', '/admin/app-releases/10', undefined, auth);
+    expect(del.status).toBe(200);
+
+    // Retired build cannot be re-published
+    const upAgain = await app.request('/admin/app-releases?version=1.0.0&build=10', {
+      method: 'POST',
+      headers: { ...auth, 'Content-Type': 'application/vnd.android.package-archive' },
+      body: payload,
+    });
+    expect(upAgain.status).toBe(409);
+  });
+});
