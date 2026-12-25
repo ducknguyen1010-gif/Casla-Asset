@@ -199,6 +199,15 @@ export async function login(identifier: string, password: string): Promise<User>
   return data.user;
 }
 
+export async function changePassword(current: string, next: string): Promise<User> {
+  const data = await request<TokenResponse>('POST', '/auth/change-password', {
+    old_password: current,
+    new_password: next,
+  });
+  storeTokens(data);
+  return data.user;
+}
+
 export async function logout(): Promise<void> {
   try {
     if (accessToken) await request('POST', '/auth/logout');

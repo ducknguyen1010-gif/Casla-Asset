@@ -499,7 +499,10 @@ export async function getMasterData(): Promise<StoredMaster> {
   };
 }
 
-export function saveMasterData(data: MasterUpload): Promise<{ plants: number; statuses: number; departments: number }> {
+export type MasterEntry = { [K in keyof MasterUpload]: { kind: K; entry: MasterUpload[K][number] } }[keyof MasterUpload];
+
+type MasterChange = MasterEntry & ({ action?: 'create' } | { action: 'edit' | 'delete'; updated_at: number });
+export function saveMasterData(data: MasterChange | (MasterUpload & { updated_at: number | null })): Promise<{ plants: number; statuses: number; departments: number }> {
   return request('POST', '/admin/master-data', data);
 }
 

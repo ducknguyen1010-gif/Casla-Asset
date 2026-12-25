@@ -1,7 +1,7 @@
 import { ArchivesPage } from './pages/Archives';
 import { useCallback, useEffect, useState } from 'react';
 import { Modal } from './components/ui';
-import { API_BASE, ApiError, type User, hasStoredSession, logout, onSessionEnded, refreshSession } from './lib/api';
+import { ApiError, type User, hasStoredSession, logout, onSessionEnded, refreshSession } from './lib/api';
 import { describeError } from './lib/messages';
 import { AuditPage } from './pages/Audit';
 import { ImportPage } from './pages/Import';
@@ -118,9 +118,6 @@ export default function App() {
               {item.label}
             </button>
           ))}
-          <a className="tab" href={`${API_BASE}/portal/#labels`} target="_blank" rel="noopener noreferrer">
-            In tem QR <span aria-label="mở trong tab mới">↗</span>
-          </a>
         </nav>
         <span className="toolbar-spacer" />
         <span className="muted">

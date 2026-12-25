@@ -45,7 +45,12 @@ import { RecordsPage } from './pages/RecordsPage';
 type Phase =
   | { kind: 'loading' }
   | { kind: 'signedOut'; notice: string | null }
+  | { kind: 'changePassword'; user: User }
   | { kind: 'signedIn'; user: User };
+
+export function sessionPhase(user: User): Phase {
+  return user.must_change_password ? { kind: 'changePassword', user } : { kind: 'signedIn', user };
+}
 
 const BACK_LABEL: Record<Exclude<Route, 'asset-detail'>, string> = {
   dashboard: 'Quay lại Tổng quan',
@@ -113,7 +118,7 @@ export default function App() {
       setPhase({ kind: 'signedOut', notice: null });
     } else {
       refreshSession()
-        .then((user) => setPhase({ kind: 'signedIn', user }))
+        .then((user) => setPhase(sessionPhase(user)))
         .catch((err) => {
           if (err instanceof ApiError && err.code === 'session_invalid') return;
           setPhase({ kind: 'signedOut', notice: 'Không thể kết nối máy chủ.' });
@@ -353,8 +358,10 @@ export default function App() {
     );
   }
 
-  if (phase.kind === 'signedOut') {
-    return <LoginView notice={phase.notice} onSignedIn={(user) => setPhase({ kind: 'signedIn', user })} />;
+  if (phase.kind === 'signedOut' || phase.kind === 'changePassword') {
+    return <LoginView key={phase.kind} notice={phase.kind === 'signedOut' ? phase.notice : null}
+      user={phase.kind === 'changePassword' ? phase.user : undefined}
+      onSignedIn={(user) => setPhase(sessionPhase(user))} />;
   }
 
   function navigateTo(next: Exclude<Route, 'asset-detail'>) {

@@ -58,7 +58,8 @@ function unique<T>(items: T[], key: (item: T) => string): boolean {
   return new Set(items.map(key)).size === items.length;
 }
 
-export const masterBodySchema = z.object({
+const uploadSchema = z.object({
+  updated_at: z.number().int().nonnegative().nullable().optional(),
   plants: z
     .array(plantSchema)
     .min(1)
@@ -75,6 +76,48 @@ export const masterBodySchema = z.object({
     .refine((departments) => unique(departments, (entry) => `${entry.plant}|${entry.code}`), 'A department is listed twice for a plant.')
     .default([]),
 });
+
+const operation = {
+  action: z.enum(['create', 'edit', 'delete']).default('create'),
+  updated_at: z.number().int().nonnegative().optional(),
+};
+const entrySchema = z.discriminatedUnion('kind', [
+  z.object({ ...operation, kind: z.literal('plants'), entry: plantSchema }),
+  z.object({ ...operation, kind: z.literal('statuses'), entry: statusSchema }),
+  z.object({ ...operation, kind: z.literal('departments'), entry: departmentSchema }),
+]);
+
+export const masterBodySchema = z.union([entrySchema, uploadSchema.extend({
+  kind: z.never().optional(), action: z.never().optional(),
+})]);
+
+export function changeEntry(current: MasterData | null, input: z.output<typeof entrySchema>): MasterData {
+  const data = current ?? { plants: [], statuses: [], departments: [] };
+  const { kind, entry, action } = input;
+  function change<T>(rows: T[], row: T, matches: (value: T) => boolean, limit: number): T[] {
+    const index = rows.findIndex(matches);
+    if (action === 'create') {
+      if (index >= 0) throw new ApiError(409, 'master_duplicate', 'Mã đã tồn tại trong danh mục này.');
+      if (rows.length >= limit) throw new ApiError(400, 'master_full', 'Danh mục đã đạt số dòng tối đa.');
+      return [...rows, row];
+    }
+    if (index < 0) throw new ApiError(404, 'master_missing', 'Không tìm thấy mục cần sửa hoặc xóa.');
+    const result = rows.slice();
+    if (action === 'delete') result.splice(index, 1);
+    else result[index] = row;
+    return result;
+  }
+  if (kind === 'plants') {
+    return { ...data, plants: change(data.plants, entry, p => p.plant === entry.plant &&
+      (action === 'create' || p.company_code === entry.company_code), MAX_PLANTS) };
+  }
+  if (kind === 'statuses') {
+    return { ...data, statuses: change(data.statuses, entry, s => s.code === entry.code, MAX_STATUSES) };
+  }
+  if (action !== 'delete' && !data.plants.some(p => p.plant === entry.plant)) throw plantNotFound();
+  return { ...data, departments: change(data.departments, entry,
+    d => d.plant === entry.plant && d.code === entry.code, MAX_DEPARTMENTS) };
+}
 
 export const masterNotFound = () =>
   new ApiError(404, 'file_not_found', `Chưa tải danh mục (${MASTER_FILE}).`, { file: MASTER_FILE });

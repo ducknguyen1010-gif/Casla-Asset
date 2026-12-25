@@ -5,6 +5,7 @@ import ExcelJS from 'exceljs';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/index';
 import { REPORT_TITLES } from '../src/inventory/ledger';
+import { markArchived } from '../src/inventory/books';
 import { loadConfig } from '../src/lib/config';
 import { sha256Hex } from '../src/lib/password';
 import { MemoryStore } from '../src/lib/store';
@@ -59,6 +60,110 @@ afterAll(async () => {
 });
 
 describe('Casla-Asset-Local backend API', () => {
+  it('chặn xóa trực tiếp và thay Excel khi còn liên kết DataKK, kể cả dòng ẩn và giao dịch ngoài sổ', async () => {
+    const auth = { Authorization: 'Bearer ' + (await loginAs('admin', 'test-only-admin')).access_token };
+    const post = (body: unknown) => jsonReq('POST', '/admin/master-data', body, auth);
+    const plants = ['0001', '0002'].map(plant => ({ plant, plant_name: plant, company_code: '01', company_name: 'A' }));
+    const statuses = ['01', '02', '03', '04'].map(code => ({ code, name: 'Tên mới', default_quantity: 1 }));
+    const departments = [
+      { plant: '0001', code: 'BP', name: 'Kho' }, { plant: '0002', code: 'BP', name: 'Kho khác' },
+      { plant: '0002', code: 'SX', name: 'Sản xuất' },
+    ];
+    expect((await post({ plants, statuses, departments })).status).toBe(200);
+    const now = Date.now();
+    await store.insertBook({ plant: '0001', period: '0126', row_count: 0, etag: 'a', updated_at: now, updated_by: null,
+      values: [markArchived(['Chứng từ'], now, 'admin'),
+        markArchived(['CT', '0126', 'BP', 'Kho', 'TS01', 'Máy', 'Cái', 1, 1], now, 'admin')] });
+    await store.insertBook({ plant: '0001', period: '0226', row_count: 1, etag: 'b', updated_at: now, updated_by: null,
+      values: [['Chứng từ'], ['CT', '0226', 'BP', 'Kho', 'TS02', 'Máy', 'Cái', 1, '02 - Tên cũ']] });
+    await store.insertInventoryRows({ plant: '0002', period: '0326', taker: 'qa', receivedAt: now, records: [{
+      transaction_id: 'PDA1-20260322100000-000001', document: 'CT', department_code: 'SX', department_name: 'Xưởng',
+      asset_code: 'TS03', asset_name: 'Máy', unit: 'Cái', book_quantity: 0, counted_quantity: 1,
+      status: '03 - Tên cũ', performed_date: '22/03/2026', performed_time: '10:00:00', device: 'QA',
+    }] });
+    const original = await store.getMasterData();
+    const remove = async (kind: string, entry: unknown) =>
+      post({ kind, entry, action: 'delete', updated_at: (await store.getMasterData())!.updated_at });
+    for (const [kind, entry, asset] of [
+      ['departments', departments[0], 'TS01'], ['statuses', statuses[0], 'TS01'], ['statuses', statuses[1], 'TS02'],
+      ['departments', departments[2], 'TS03'], ['statuses', statuses[2], 'TS03'],
+    ] as const) {
+      const result = await remove(kind, entry);
+      expect(result.status).toBe(409);
+      expect(result.data.error).toMatchObject({ code: 'master_in_use', message: expect.stringContaining(asset) });
+    }
+    expect((await post({ plants, statuses, departments: departments.slice(1) })).status).toBe(409);
+    expect((await post({ plants, statuses: statuses.slice(1), departments })).status).toBe(409);
+    expect((await post({ plants: plants.slice(1), statuses, departments: departments.slice(1) })).status).toBe(409);
+    expect(await store.getMasterData()).toEqual(original);
+    expect((await remove('departments', departments[1])).status).toBe(200);
+    expect((await remove('statuses', statuses[3])).status).toBe(200);
+    vi.spyOn(store, 'masterReferences').mockImplementation(() => { throw new Error('read failed'); });
+    expect((await remove('statuses', statuses[0])).status).toBe(500);
+    expect((await store.getMasterData())!.statuses).toHaveLength(3);
+  });
+
+  it('sửa và xóa đúng dòng theo phiên bản, bảo vệ nhà máy đang dùng', async () => {
+    const path = '/admin/master-data';
+    const auth = { Authorization: 'Bearer ' + (await loginAs('admin', 'test-only-admin')).access_token };
+    const post = (body: unknown) => jsonReq('POST', path, body, auth);
+    const read = () => jsonReq('GET', path, undefined, auth).then(r => r.data);
+    const plant = { company_code: '001', company_name: 'A', plant: '0001', plant_name: 'Kho' };
+    const other = { ...plant, plant: '0002' };
+    const dept = { plant: '0001', code: '01', name: 'Kho' };
+    const status = { code: '01', name: 'Mới', default_quantity: 1 };
+    await post({ plants: [plant, other], statuses: [status], departments: [dept, { ...dept, plant: '0002' }] });
+    const change = async (kind: string, entry: unknown, action = 'delete') =>
+      post({ kind, entry, action, updated_at: (await read()).updated_at });
+    const old = await read();
+    expect((await change('plants', plant)).status).toBe(409);
+    expect((await change('plants', { ...plant, plant_name: 'Kho A' }, 'edit')).status).toBe(200);
+    expect((await post({ kind: 'statuses', entry: status, action: 'delete', updated_at: old.updated_at })).status).toBe(409);
+    expect((await post({ kind: 'statuses', entry: status, action: 'delete' })).status).toBe(409);
+    expect((await change('statuses', { ...status, default_quantity: 0 }, 'edit')).status).toBe(200);
+    expect((await change('departments', { ...dept, name: 'Kho B' }, 'edit')).status).toBe(200);
+    expect(await read()).toMatchObject({ plants: [{ plant_name: 'Kho A' }, other], statuses: [{ default_quantity: 0 }],
+      departments: [{ name: 'Kho B' }, { name: 'Kho' }] });
+    expect((await change('departments', dept)).status).toBe(200);
+    expect((await read()).departments).toEqual([{ ...dept, plant: '0002' }]);
+    expect((await change('plants', plant)).status).toBe(200);
+    expect((await change('statuses', status)).status).toBe(200);
+    expect((await change('departments', { ...dept, plant: '0002' })).status).toBe(200);
+    await store.insertBook({ plant: '0002', period: '0126', values: [['header']], row_count: 0,
+      etag: 'test', updated_at: Date.now(), updated_by: null });
+    expect((await change('plants', other)).status).toBe(409);
+    expect(await read()).toMatchObject({ plants: [other], statuses: [], departments: [] });
+  });
+
+  it('tạo từng mục từ danh mục trống, giữ dữ liệu khác và chặn ghi đè từ Excel cũ', async () => {
+    const path = '/admin/master-data';
+    const auth = { Authorization: 'Bearer ' + (await loginAs('admin', 'test-only-admin')).access_token };
+    const post = (body: unknown) => jsonReq('POST', path, body, auth);
+    const plant = { company_code: '001', company_name: 'Test', plant: '0001', plant_name: 'Kho' };
+    const status = { code: '01', name: 'Mất', default_quantity: 0 };
+    const department = { plant: '0001', code: '01', name: 'Kho' };
+    const add = (kind: string, entry: unknown) => post({ kind, entry });
+    expect((await add('departments', department)).status).toBe(404);
+    expect((await add('plants', plant)).status).toBe(200);
+    expect((await add('statuses', status)).status).toBe(200);
+    const old = (await jsonReq('GET', path, undefined, auth)).data;
+    expect((await add('departments', department)).status).toBe(200);
+    expect((await add('plants', plant)).status).toBe(409);
+    expect((await add('statuses', status)).status).toBe(409);
+    expect((await add('departments', department)).status).toBe(409);
+    expect((await add('departments', { ...department, code: '=1' })).status).toBe(400);
+    expect((await post(old)).status).toBe(409);
+    expect(await store.saveMasterData(old, 'test', Date.now(), old.updated_at)).toBe(false);
+    const current = (await jsonReq('GET', path, undefined, auth)).data;
+    expect(current).toMatchObject({ plants: [plant], statuses: [status], departments: [department] });
+    expect((await post(current)).status).toBe(200);
+    await jsonReq('POST', '/admin/users', { identifier: 'staff01', name: 'Test', password: '1234', company_code: '001' }, auth);
+    const user = await loginAs('staff01', '1234', 'web');
+    expect((await jsonReq('POST', path, { kind: 'plants', entry: plant }, {
+      Authorization: 'Bearer ' + user.access_token,
+    })).status).toBe(403);
+  });
+
   it('enforces job grants, personal overrides and plant limits on current sessions', async () => {
     const admin = await loginAs('admin', 'test-only-admin');
     const auth = { Authorization: 'Bearer ' + admin.access_token };

@@ -27,6 +27,22 @@ export interface StoredMasterRow {
   updated_by: string | null;
 }
 
+export interface MasterReference {
+  plant: string;
+  period: string;
+  asset: SheetCell;
+  department: SheetCell;
+  status: SheetCell;
+}
+
+function* bookReferences(book: Pick<InventoryBookRow, 'plant' | 'period' | 'values'>): Generator<MasterReference> {
+  // Dòng và sổ đã đánh dấu vẫn có thể khôi phục.
+  for (let i = 1; i < book.values.length; i++) {
+    const row = book.values[i]!;
+    yield { plant: book.plant, period: book.period, asset: row[4] ?? '', department: row[2] ?? '', status: row[8] ?? '' };
+  }
+}
+
 export interface InventoryBookRow {
   plant: string;
   period: string;
@@ -143,7 +159,9 @@ export interface Store {
 
   // Master data
   getMasterData(): Promise<StoredMasterRow | null>;
-  saveMasterData(data: MasterData, userId: string, now: number): Promise<void>;
+  hasPlantInventory(plant: string): Promise<boolean>;
+  masterReferences(plant?: string): AsyncIterable<MasterReference>;
+  saveMasterData(data: MasterData, userId: string, now: number, expected?: number | null): Promise<boolean>;
 
   // Inventory books (DataKK)
   listBooks(): Promise<InventoryBookSummary[]>;
@@ -612,16 +630,55 @@ export class SupabaseStore implements Store {
     };
   }
 
-  async saveMasterData(data: MasterData, userId: string, now: number): Promise<void> {
-    const { error } = await this.client.from('master_data').upsert({
+  async saveMasterData(data: MasterData, userId: string, now: number, expected?: number | null): Promise<boolean> {
+    const row = {
       id: 1,
       plants: data.plants,
       statuses: data.statuses,
       departments: data.departments,
       updated_by: userId,
       updated_at: now,
-    });
+    };
+    const table = this.client.from('master_data');
+    const query = expected === undefined ? table.upsert(row)
+      : expected === null ? table.insert(row)
+      : table.update(row).eq('id', 1).eq('updated_at', expected);
+    const { data: saved, error } = await query.select('id').maybeSingle();
+    if (error?.code === '23505' && expected === null) return false;
     if (error) throw new Error(`saveMasterData failed: ${error.message}`);
+    return saved !== null;
+  }
+
+  async hasPlantInventory(plant: string): Promise<boolean> {
+    for (const table of ['inventory_books', 'inventory_rows']) {
+      const { data, error } = await this.client.from(table).select('plant').eq('plant', plant).limit(1);
+      if (error) throw new Error(`hasPlantInventory failed: ${error.message}`);
+      if (data.length) return true;
+    }
+    return false;
+  }
+
+  async *masterReferences(plant?: string): AsyncGenerator<MasterReference> {
+    for (let from = 0; ; ) {
+      let query = this.client.from('inventory_books').select('plant,period,values').order('plant').order('period');
+      if (plant) query = query.eq('plant', plant);
+      const { data, error } = await query.range(from, from + 4);
+      if (error) throw new Error(`masterReferences books failed: ${error.message}`);
+      if (!data.length) break;
+      for (const book of data) yield* bookReferences(book);
+      from += data.length;
+    }
+    for (let from = 0; ; ) {
+      let query = this.client.from('inventory_rows')
+        .select('plant,period,asset:cells->>4,department:cells->>2,status:cells->>10')
+        .order('plant').order('period').order('transaction_id');
+      if (plant) query = query.eq('plant', plant);
+      const { data, error } = await query.range(from, from + 999);
+      if (error) throw new Error(`masterReferences rows failed: ${error.message}`);
+      if (!data.length) break;
+      yield* data;
+      from += data.length;
+    }
   }
 
   async listBooks(): Promise<InventoryBookSummary[]> {
@@ -1252,7 +1309,8 @@ export class MemoryStore implements Store {
     return this.master ? structuredClone(this.master) : null;
   }
 
-  async saveMasterData(data: MasterData, userId: string, now: number): Promise<void> {
+  async saveMasterData(data: MasterData, userId: string, now: number, expected?: number | null): Promise<boolean> {
+    if (expected !== undefined && (this.master?.updated_at ?? null) !== expected) return false;
     const user = this.users.get(userId);
     this.master = {
       plants: structuredClone(data.plants),
@@ -1261,6 +1319,25 @@ export class MemoryStore implements Store {
       updated_at: now,
       updated_by: user?.identifier ?? null,
     };
+    return true;
+  }
+
+  async hasPlantInventory(plant: string): Promise<boolean> {
+    return [...this.books.values()].some(book => book.plant === plant) ||
+      [...this.rows.keys()].some(key => key.startsWith(plant + '-'));
+  }
+
+  async *masterReferences(plant?: string): AsyncGenerator<MasterReference> {
+    for (const book of this.books.values()) {
+      if (!plant || plant === book.plant) yield* bookReferences(book);
+    }
+    for (const [key, rows] of this.rows) {
+      const [factory, period] = key.split('-');
+      if (plant && plant !== factory) continue;
+      for (const { cells } of rows.values()) {
+        yield { plant: factory!, period: period!, asset: cells[4]!, department: cells[2]!, status: cells[10]! };
+      }
+    }
   }
 
   async listBooks(): Promise<InventoryBookSummary[]> {

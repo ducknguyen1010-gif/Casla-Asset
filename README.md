@@ -53,7 +53,11 @@ Tạm dừng chỉnh quyền khi chuyển phiên bản. Migration khởi tạo t
 
 ## Quy trình kiểm kê
 
-1. Tại Admin, nhập người dùng và gán phạm vi công ty. Tải danh mục từ Excel với các sheet `DM Plant`, `DM Trạng thái`, `BP sử dụng`.
+Trong **Admin → Danh mục**, dùng **Sửa** để đổi tên hoặc số lượng kiểm kê mặc định. Mã định danh, mã công ty và nhà máy của bộ phận được giữ cố định.
+
+Khi **Xóa** hoặc **Nhập Excel**, hệ thống chặn bỏ nhà máy còn bộ phận, sổ, giao dịch hoặc quyền gán trực tiếp. Hệ thống cũng chặn bỏ trạng thái hoặc bộ phận còn gắn với tài sản trong DataKK hoặc giao dịch kiểm kê ở bất kỳ kỳ nào, kể cả dữ liệu đã đánh dấu xóa. Mã bộ phận được kiểm tra theo nhà máy. Nếu phát hiện liên kết, toàn bộ lần nhập bị từ chối và danh mục cũ được giữ nguyên.
+
+1. Tại **Admin → Danh mục**, tạo nhà máy và trạng thái trước khi kiểm kê. Chọn nhà máy khi tạo bộ phận sử dụng. Sau đó nhập người dùng và gán phạm vi công ty. Nếu cần nhập hàng loạt, mở **Nhập Excel** và kiểm tra bản xem trước. Khi lưu, ba sheet `DM Plant`, `DM Trạng thái`, `BP sử dụng` thay thế cả ba danh mục, kể cả các mục đã tạo trực tiếp.
 2. Tải sheet `DataKK` theo nhà máy và kỳ `MMYY`. Ví dụ `1226` là tháng 12 năm 2026.
 3. Trên ứng dụng kiểm kê, chọn đúng nhà máy, kỳ và chứng từ. Quét hoặc nhập mã, kiểm tra số lượng và trạng thái rồi đồng bộ.
 4. Kiểm tra thiết bị còn dòng chờ gửi trong mục Đồng bộ. Portal chỉ phản ánh dữ liệu đã tới máy chủ.
