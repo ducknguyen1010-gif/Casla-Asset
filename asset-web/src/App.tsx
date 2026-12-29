@@ -506,8 +506,10 @@ export default function App() {
                   <span className="empty-icon">
                     <CalendarRange size={20} aria-hidden="true" />
                   </span>
-                  <strong>Chưa có kỳ kiểm kê nào</strong>
-                  <p>Hãy tải dữ liệu danh mục và dữ liệu kiểm kê trên trang quản trị để xem danh sách tài sản.</p>
+                  <strong>{rights.includes('view_all') ? 'Chưa có kỳ kiểm kê nào' : 'Bạn chưa đứng tên tài sản nào'}</strong>
+                  <p>{rights.includes('view_all')
+                    ? 'Hãy tải dữ liệu danh mục và dữ liệu kiểm kê trên trang quản trị để xem danh sách tài sản.'
+                    : 'Liên hệ bộ phận quản lý tài sản của nhà máy nếu bạn đang giữ thiết bị mà chưa được ghi tên.'}</p>
                 </div>
               </div>
             )}
@@ -563,10 +565,10 @@ export default function App() {
       </Layout>
 
       {edit && rights.includes(edit.operation) && (
-        <AssetEditor edit={edit} periods={matchingPeriods} versions={versions} onClose={() => setEdit(null)}
+        <AssetEditor edit={edit} canAssign={rights.includes('view_all')} periods={matchingPeriods} versions={versions} onClose={() => setEdit(null)}
           onSaved={() => {
             setEdit(null);
-            if (edit.operation !== 'update') openAssets();
+            if (edit.operation === 'create' || edit.operation === 'archive') openAssets();
             void loadPeriods();
           }} />
       )}

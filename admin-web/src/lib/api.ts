@@ -6,9 +6,9 @@ export type Role = 'admin' | 'user';
 export const ALL_COMPANIES = '*';
 export const COMPANY_CODE_PATTERN = /^(\*|[0-9A-Za-z]{1,10})$/;
 
-export const titles = { staff: 'Nhân viên', specialist: 'Chuyên viên', manager: 'Quản lý', legacy: 'Chưa gán' };
-export const actions = { view: 'Xem tài sản', create: 'Tạo tài sản', update: 'Sửa tài sản',
-  archive: 'Đánh dấu xóa tài sản', print: 'In tem QR', export: 'Xuất và in báo cáo', count: 'Ghi và chỉnh kiểm kê' };
+export const titles = { staff: 'Nhân viên', specialist: 'Chuyên viên', manager: 'Quản lý', it: 'IT', legacy: 'Chưa gán' };
+export const actions = { view: 'Xem tài sản đứng tên', view_all: 'Xem toàn bộ tài sản nhà máy', create: 'Tạo tài sản', update: 'Sửa tài sản',
+  archive: 'Đánh dấu xóa tài sản', repair: 'Cập nhật sửa chữa, hủy phế', print: 'In tem QR', export: 'Xuất và in báo cáo', count: 'Ghi và chỉnh kiểm kê' };
 export type Group = keyof typeof titles;
 export type Right = keyof typeof actions;
 export type Matrix = Record<Group, Right[]>;

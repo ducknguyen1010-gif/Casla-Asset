@@ -17,7 +17,7 @@ export function AssetDetailPage({
   mediaItem?: AssetMediaItem | null;
   backLabel: string;
   onBack: () => void;
-  onEdit?: (operation: 'update' | 'archive') => void;
+  onEdit?: (operation: 'update' | 'archive' | 'repair') => void;
   rights: string[];
   onPrintSingle?: (asset: AssetViewModel) => void;
   showPeriodMeta?: boolean;
@@ -60,6 +60,7 @@ export function AssetDetailPage({
 
         <div className="page-actions">
           {onEdit && <>
+            {rights.includes('repair') && <button className="btn" onClick={() => onEdit('repair')}>Cập nhật sửa chữa</button>}
             {rights.includes('update') && <button className="btn" onClick={() => onEdit('update')}>Sửa tài sản</button>}
             {rights.includes('archive') && <button className="btn archive-action"  onClick={() => onEdit('archive')}>Đánh dấu xóa</button>}
           </>}
@@ -147,6 +148,10 @@ export function AssetDetailPage({
               <div>
                 <dt>Bộ phận sử dụng</dt>
                 <dd>{asset.departmentName || '-'}</dd>
+              </div>
+              <div>
+                <dt>Người quản lý</dt>
+                <dd>{asset.holder || <span className="facts-empty">Chưa giao</span>}</dd>
               </div>
               <div>
                 <dt>Trạng thái SS</dt>

@@ -6,10 +6,10 @@ import { uuidSchema } from './validation';
 import type { AppEnv } from '../types';
 import type { Context } from 'hono';
 
-const right = z.enum(['view', 'create', 'update', 'archive', 'print', 'export', 'count']);
+const right = z.enum(['view', 'view_all', 'create', 'update', 'archive', 'repair', 'print', 'export', 'count']);
 export type Right = z.infer<typeof right>;
-const group = z.enum(['staff', 'specialist', 'manager', 'legacy']);
-const matrix = z.record(group, z.array(right).max(7));
+const group = z.enum(['staff', 'specialist', 'manager', 'it', 'legacy']);
+const matrix = z.record(group, z.array(right).max(right.options.length));
 const assignment = z.object({
   group,
   overrides: z.partialRecord(right, z.boolean()),
@@ -24,15 +24,25 @@ const change = z.union([
     group, overrides: assignment.shape.overrides, plants: assignment.shape.plants.optional() }).strict(),
 ]);
 
+// Policies without the IT group predate view_all: only asset managers keep the whole-plant view.
+function upgrade(saved: unknown) {
+  const old = saved as { groups: Record<string, string[]> };
+  if (!old?.groups || old.groups.it) return saved;
+  const { specialist = [], manager = [] } = old.groups;
+  return { ...old, groups: { ...old.groups, it: ['view', 'view_all', 'repair'],
+    specialist: [...specialist, 'view_all'], manager: [...manager, 'view_all'] } };
+}
+
 export async function accessPolicy(db: Store) {
   const entry = await db.latestPolicy();
-  const data = entry ? policy.parse(entry.policy) : policy.parse({
+  const data = policy.parse(upgrade(entry ? entry.policy : {
     since: 0, users: {}, groups: {
       staff: ['view', 'count'],
       specialist: ['view', 'count', 'create', 'update', 'print'],
-      manager: right.options, legacy: right.options,
+      manager: ['view', 'create', 'update', 'archive', 'print', 'export', 'count'],
+      legacy: ['view', 'create', 'update', 'archive', 'print', 'export', 'count'],
     },
-  });
+  }));
   return { revision: entry?.id ?? 0, ...data };
 }
 
@@ -41,6 +51,7 @@ export function accessFor(user: UserRow, data: Awaited<ReturnType<typeof accessP
     group: data.since && user.created_at >= data.since ? 'staff' as const : 'legacy' as const,
     overrides: {}, plants: null,
   };
+  if (user.role === 'admin') return { ...settings, plants: null, rights: right.options };
   const rights = right.options.filter(key => settings.overrides[key] ?? data.groups[settings.group].includes(key));
   return { ...settings, rights: rights.includes('view') ? rights : [] };
 }

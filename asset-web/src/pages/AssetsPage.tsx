@@ -68,7 +68,7 @@ export function AssetsPage({
       if (semantic && asset.semanticStatus !== semantic) return false;
       if (!q) return true;
       return plain(
-        [asset.assetCode, asset.assetName, asset.document, asset.departmentCode, asset.departmentName, asset.latestTaker].join(' '),
+        [asset.assetCode, asset.assetName, asset.document, asset.departmentCode, asset.departmentName, asset.latestTaker, asset.holder, asset.latestStatus].join(' '),
       ).includes(q);
     });
   }, [assets, query, dept, doc, semantic]);
@@ -164,7 +164,7 @@ export function AssetsPage({
               type="search"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Tìm mã TS, tên tài sản, chứng từ, bộ phận…"
+              placeholder="Tìm mã TS, tên, chứng từ, bộ phận, người quản lý…"
             />
           </label>
           <select aria-label="Lọc theo bộ phận" value={dept} onChange={(event) => setDept(event.target.value)}>
@@ -272,6 +272,7 @@ export function AssetsPage({
                               <span className="tag">{asset.assetCode}</span>
                               {asset.unit ? <span className="cell-sub">{asset.unit}</span> : null}
                             </span>
+                            {asset.holder ? <span className="cell-sub">Quản lý: {asset.holder}</span> : null}
                           </div>
                         </div>
                       </td>
@@ -295,6 +296,7 @@ export function AssetsPage({
                         <span className="status" data-status={STATE_META[asset.inventoryState].semantic}>
                           {STATE_META[asset.inventoryState].label}
                         </span>
+                        {asset.latestStatus ? <span className="cell-sub">{asset.latestStatus}</span> : null}
                       </td>
                       <td className="row-chevron" aria-hidden="true">
                         <ChevronRight size={16} />
@@ -339,6 +341,7 @@ export function AssetsPage({
                           </span>
                         ) : null}
                         {asset.departmentName ? <span>{asset.departmentName}</span> : null}
+                        {asset.latestStatus ? <span>{asset.latestStatus}</span> : null}
                         <span className="num">
                           KK {asset.scanCount ? formatNumber(asset.countedQuantity) : '—'} / SS {formatNumber(asset.bookQuantity)}
                         </span>

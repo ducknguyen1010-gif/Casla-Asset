@@ -66,6 +66,7 @@ export function AccessDialog({ users, onClose, onSaved }: {
             {!single && <div className="note note-warn">Lưu sẽ thay thế chức danh và quyền riêng của {users.length} người. Phạm vi công ty giữ nguyên.</div>}
             {single && single.access && Object.keys(single.access.overrides).length > 0 && group !== single.access.group &&
               <div className="note note-warn">Đổi chức danh sẽ thay thế các quyền riêng đã lưu.</div>}
+            {single?.role === 'admin' && <div className="note">Quản trị viên luôn xem và thao tác được trên toàn bộ tài sản, bảng bên dưới không giới hạn tài khoản này.</div>}
             {group === 'legacy' && <div className="note note-warn">Chưa gán dùng quyền chung của tài khoản cũ. Kiểm tra kỹ các ô bên dưới.</div>}
           </>}
         {(matrix || group) && <div className="table-wrap">
@@ -108,6 +109,8 @@ export function AccessDialog({ users, onClose, onSaved }: {
               <option value="pick">Chỉ các nhà máy được chọn</option>
             </select>
           </label>
+          {scope === null && group && single?.role !== 'admin' && (overrides.view_all ?? data.groups[group].includes('view_all')) &&
+            <div className="note note-warn">Người này sẽ thấy tài sản của mọi nhà máy trong công ty. Chọn nhà máy cụ thể nếu chỉ phụ trách một nơi.</div>}
           {scope && <div className="plant-list">
             {stale.length > 0 && <button className="button" onClick={() => setScope(scope.filter(id => !stale.includes(id)))}>
               Bỏ nhà máy ngoài phạm vi hiện tại ({stale.join(', ')})

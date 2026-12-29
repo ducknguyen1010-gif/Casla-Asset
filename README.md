@@ -34,16 +34,21 @@ Chỉ lưu khóa dịch vụ ở backend. Backend mặc định lắng nghe trê
 
 | Nhóm | Quyền ban đầu |
 | --- | --- |
-| Nhân viên | Xem và ghi kiểm kê |
-| Chuyên viên | Như Nhân viên, thêm tạo, sửa tài sản và in tem QR |
-| Quản lý | Cả 7 quyền, gồm đánh dấu xóa tài sản và xuất báo cáo |
-| Chưa gán | Giữ toàn bộ quyền nghiệp vụ cũ trong phạm vi công ty cho tới khi Admin sửa cột này hoặc gán nhóm |
+| Nhân viên | Xem tài sản mình đứng tên, ghi kiểm kê |
+| Chuyên viên | Xem toàn bộ tài sản nhà máy, kiểm kê, tạo, sửa tài sản và in tem QR |
+| Quản lý | Như Chuyên viên, thêm đánh dấu xóa tài sản và xuất báo cáo |
+| IT | Xem toàn bộ tài sản nhà máy, cập nhật sửa chữa và hủy phế |
+| Chưa gán | Giữ các quyền thao tác cũ nhưng chỉ trên tài sản mình đứng tên |
+
+Vai trò hệ thống **Quản trị** luôn xem và thao tác trên toàn bộ tài sản. Gán bộ phận HCNS, quản lý tài sản vào nhóm Chuyên viên hoặc Quản lý và chọn đúng nhà máy phụ trách. Để **Tất cả nhà máy trong phạm vi công ty** thì họ thấy mọi nhà máy của công ty đó. Người đi kiểm kê cho cả nhà máy cũng cần quyền **Xem toàn bộ tài sản nhà máy**, nếu không app chỉ tải tài sản họ đứng tên.
+
+Cấu hình phân quyền lưu trước khi có nhóm IT được nâng cấp khi đọc: Chuyên viên và Quản lý được thêm quyền xem toàn nhà máy, các nhóm khác thì không. Lần lưu tiếp theo trên Admin sẽ ghi cấu hình mới.
 
 Tài khoản tạo sau khi khởi tạo phân quyền mặc định là Nhân viên, kể cả khi nhập Excel. Tài khoản cũ chưa gán giữ nguyên quyền trước khi chuyển. Ba chức danh độc lập, sửa một cột chỉ áp dụng cho cột đó. Bỏ quyền xem sẽ chặn mọi chức năng nghiệp vụ. Quyền ghi kiểm kê bao gồm đánh dấu xóa dòng kiểm kê, tách biệt với đánh dấu xóa tài sản DataKK.
 
 **Sửa tài khoản** hoặc **Đổi phạm vi công ty** xác định giới hạn công ty. Với tất cả công ty, có thể tick nhà máy thuộc nhiều công ty. Các quyền áp dụng chung cho những nhà máy đã chọn. Danh sách trống sẽ chặn mọi nhà máy. Đổi công ty không tự mở rộng danh sách nhà máy được chọn trước đó. Kiểm tra cột `Company Code` khi nhập Excel vì ô trống có thể cấp mọi công ty.
 
-Chỉ vai trò hệ thống **Quản trị** được truy cập Admin toàn hệ thống, gồm quản lý tài khoản, sổ, nhật ký và khôi phục. Giới hạn chức danh chỉ áp dụng trên Portal và app. Người được xem vẫn có thể chụp màn hình hoặc dùng chức năng in của trình duyệt. Thiết bị ngoại tuyến giữ quyền đã tải gần nhất, máy chủ kiểm tra lại khi đồng bộ.
+Chỉ vai trò hệ thống **Quản trị** được truy cập Admin toàn hệ thống, gồm quản lý tài khoản, sổ, nhật ký và khôi phục. Giới hạn chức danh chỉ áp dụng cho tài khoản người dùng trên Portal và app. Người được xem vẫn có thể chụp màn hình hoặc dùng chức năng in của trình duyệt. Thiết bị ngoại tuyến giữ quyền đã tải gần nhất, máy chủ kiểm tra lại khi đồng bộ.
 
 ### Bảo toàn phân quyền
 
@@ -67,9 +72,18 @@ Khi **Xóa** hoặc **Nhập Excel**, hệ thống chặn bỏ nhà máy còn b�
 
 - Trong **Danh sách tài sản**, chọn **Tạo tài sản** rồi chọn đúng sổ nhà máy và kỳ. Nếu chưa có sổ, Admin cần nhập DataKK trước. Người dùng chỉ thao tác trong phạm vi công ty được cấp.
 - Mở chi tiết để **Sửa tài sản** hoặc **Đánh dấu xóa**. Nhà máy, kỳ, chứng từ và mã tài sản là khóa liên kết lịch sử. Khi xem quý, kiểm tra kỹ kỳ hiển thị trong hộp thoại. Tài sản chỉ có lượt kiểm ngoài chứng từ cần được bổ sung vào sổ trước khi sửa.
+- **Người quản lý** quyết định ai xem được tài sản. Nhập mã tài khoản trong **Sửa tài sản**, hoặc thêm cột `Mã người quản lý` (từ cột J trở đi) vào DataKK rồi nhập Excel. Ô ghi `NV001` hoặc `NV001 - Họ tên`. Tài sản chưa giao chỉ người có quyền xem toàn nhà máy thấy. Nếu file nhập không có cột này, hệ thống giữ người quản lý đã biết theo mã tài sản, lấy từ sổ đang có hoặc kỳ gần nhất trước đó. Khi đổi mã đăng nhập của một người, cần giao lại tài sản cho mã mới.
 - Đánh dấu xóa giữ dòng gốc và lịch sử quét. Không được tạo trùng mã đã đánh dấu trên cùng chứng từ. Admin tra **Nhật ký → Mọi thay đổi tài sản** theo mã tài sản để xem người thực hiện và dữ liệu trước, sau. Quản trị viên có thể khôi phục tài sản trong tab **Đã đánh dấu xóa**.
 - Chọn **In tem QR** trong Portal hoặc từ Admin để mở Portal ở tab mới. Đăng nhập Portal nếu cần, lọc theo phạm vi, chọn từng dòng hoặc tất cả kết quả rồi bấm **In tem** để xem trước. In ở tỷ lệ 100% và quét thử một tem trước khi in cả lô.
 - Mã CT là mã công ty. QR chứa cả Mã BP dù mặt tem chỉ hiện tên bộ phận. Ngày lấy từ cột **Ngày đưa vào sử dụng** hoặc **Ngày đưa vào SD** trong 30 cột đầu của DataKK. Nếu thiếu ngày, mặt tem hiện dấu gạch ngang và dòng ngày trong QR để trống.
+
+## Sửa chữa và hủy phế
+
+1. Người dùng báo IT khi thiết bị hỏng. Việc báo diễn ra ngoài hệ thống.
+2. Nếu phải giữ máy lâu, IT mở chi tiết tài sản trên Portal, chọn **Cập nhật sửa chữa** và đặt trạng thái sửa chữa.
+3. Sửa xong và bàn giao lại thì đặt **Đang sử dụng**. Không sửa được thì đặt **Hủy phế**. IT không đổi lại được sau khi hủy phế, người có quyền sửa tài sản mới đổi được.
+
+Danh mục cần có trạng thái mà tên chứa "Đang sử dụng", "sửa" (ví dụ `Đang sửa chữa`) và "Hủy" (ví dụ `Hủy phế`). Trạng thái áp dụng cho cả dòng, nên thiết bị cần theo dõi riêng phải có mã riêng. Mỗi lần đổi được ghi trong **Nhật ký → Mọi thay đổi tài sản**. Trạng thái nằm trong sổ của kỳ đang xem: khi nhập DataKK kỳ sau hoặc nhập lại sổ, trạng thái lấy theo file Excel.
 
 ## Đánh dấu xóa và khôi phục trong Admin
 
@@ -92,6 +106,10 @@ Chỉ có thể khôi phục dữ liệu còn trong hệ thống. Sổ từng b�
 Admin Web chạy riêng. Khi dùng thiết bị khác, thay địa chỉ loopback bằng địa chỉ máy chủ có thể truy cập từ thiết bị. Hai web hỗ trợ `VITE_API_BASE_URL` khi cần chỉ định API riêng.
 
 Trên Windows, dùng `./scripts/start-background.ps1` và `./scripts/stop-background.ps1` để chạy hoặc dừng backend nền. Dùng `./scripts/install-startup.ps1` để tự chạy khi đăng nhập Windows, thêm `-Uninstall` để gỡ.
+
+## Dữ liệu mock
+
+`npm --prefix backend run seed:mock` nạp thêm 8 nhà máy, 112 tài khoản, 1.200 tài sản có ảnh và 4 kỳ kiểm kê vào Supabase trong `backend/.env`. Script chỉ bổ sung, không ghi đè dòng cũ, chạy lại không nhân đôi và dừng nếu danh mục có nhà máy lạ. Tài khoản mock dạng `NV671101`, `HCNS6711`, `IT6711` dùng chung mật khẩu đặt trong script, chỉ dùng cho môi trường thử. Nguồn và giấy phép ảnh nằm trong [SOURCES.md](backend/public/asset-images/SOURCES.md).
 
 ## Phát triển
 

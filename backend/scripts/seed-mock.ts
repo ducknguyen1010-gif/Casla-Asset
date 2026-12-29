@@ -1,293 +1,247 @@
 import 'dotenv/config';
-import { validateBookValues } from '../src/inventory/books';
+import fs from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
+import { bookKey, commitBookChange, getNamed, HOLDER_TITLE, isArchived, setNamed, validateBookValues, type SheetCell } from '../src/inventory/books';
+import { cellText } from '../src/inventory/files';
+import type { MasterData } from '../src/inventory/master';
 import type { InventoryRecord } from '../src/inventory/records';
+import { accessPolicy } from '../src/lib/access';
 import { loadConfig } from '../src/lib/config';
-import { hashPassword } from '../src/lib/password';
-import { SupabaseStore } from '../src/lib/store';
+import { hashPassword, sha256Hex } from '../src/lib/password';
+import { SupabaseStore, type Store } from '../src/lib/store';
 
-const BOOK_HEADER = [
-  'Chứng từ kiểm kê',
-  'Kỳ',
-  'Mã BP sử dụng',
-  'BP sử dụng',
-  'Mã Tài Sản',
-  'Tên tài sản',
-  'ĐVT',
-  'SL sổ sách',
-  'Trạng thái',
+// Adds mock data next to what is already stored. Running it again adds nothing twice.
+
+const HEADER = ['Chứng từ kiểm kê', 'Kỳ', 'Mã BP sử dụng', 'BP sử dụng', 'Mã Tài Sản', 'Tên tài sản', 'ĐVT', 'SL sổ sách', 'Trạng thái'];
+const DATE_TITLE = 'Ngày đưa vào sử dụng';
+const PERIODS = ['0626', '0926', '1126', '1226'];
+const ASSETS_PER_PLANT = 150;
+const STAFF_PER_PLANT = 12;
+
+const PLANTS: MasterData['plants'] = [
+  ['6710', 'Casla Group', '6711', 'Nhà máy Hà Nam'],
+  ['6710', 'Casla Group', '6712', 'Kho Trung chuyển Miền Bắc'],
+  ['6710', 'Casla Group', '6713', 'Nhà máy Bắc Ninh'],
+  ['6720', 'Casla Logistics', '6721', 'Nhà máy Bình Dương'],
+  ['6720', 'Casla Logistics', '6722', 'Kho Đồng Nai'],
+  ['6730', 'Casla Stone', '6731', 'Nhà máy đá Hòa Lạc'],
+  ['6730', 'Casla Stone', '6732', 'Nhà máy đá Đà Nẵng'],
+  ['6740', 'Casla Service', '6741', 'Văn phòng Hà Nội'],
+].map(([company_code, company_name, plant, plant_name]) => ({ company_code: company_code!, company_name: company_name!, plant: plant!, plant_name: plant_name! }));
+
+const STATUSES: MasterData['statuses'] = [
+  { code: '01', name: 'Đang sử dụng', default_quantity: 1 },
+  { code: '02', name: 'Chưa sử dụng', default_quantity: 1 },
+  { code: '03', name: 'Hỏng chờ sửa', default_quantity: 1 },
+  { code: '04', name: 'Thất lạc', default_quantity: 0 },
+  { code: '05', name: 'Thanh lý', default_quantity: 0 },
+  // 07 is left out: the scanner proposes it for assets outside the document.
+  { code: '06', name: 'Đang sửa chữa', default_quantity: 1 },
+  { code: '08', name: 'Hủy phế', default_quantity: 0 },
 ];
 
-interface MockAsset {
-  doc: string;
-  deptCode: string;
-  deptName: string;
-  code: string;
-  name: string;
-  unit: string;
-  qty: number;
-  status: string;
-  image: string;
-  caption: string;
-}
-
-const PLANT_6711_ASSETS: MockAsset[] = [
-  { doc: 'KK-6711-01', deptCode: 'SX01', deptName: 'Xưởng CNC & Gia công', code: 'TS-CNC-001', name: 'Máy phay CNC 5 trục Makino', unit: 'Máy', qty: 2, status: '01 - Đang sử dụng', image: '/asset-images/cnc-machine.jpg', caption: 'Máy phay CNC khu gia công chính' },
-  { doc: 'KK-6711-01', deptCode: 'SX01', deptName: 'Xưởng CNC & Gia công', code: 'TS-CMP-002', name: 'Máy nén khí trục vít Atlas Copco', unit: 'Máy', qty: 1, status: '01 - Đang sử dụng', image: '/asset-images/air-compressor.jpg', caption: 'Trạm khí nén trung tâm' },
-  { doc: 'KK-6711-01', deptCode: 'SX02', deptName: 'Dây chuyền đóng gói', code: 'TS-PKG-003', name: 'Máy đóng gói tự động Ishida', unit: 'Hệ thống', qty: 1, status: '01 - Đang sử dụng', image: '/asset-images/packaging-machine.jpg', caption: 'Chuyền đóng gói tự động số 1' },
-  { doc: 'KK-6711-01', deptCode: 'SX02', deptName: 'Dây chuyền đóng gói', code: 'TS-CNV-004', name: 'Hệ thống băng tải con lăn 12m', unit: 'Bộ', qty: 2, status: '01 - Đang sử dụng', image: '/asset-images/conveyor.jpg', caption: 'Băng tải chuyền xuất hàng' },
-  { doc: 'KK-6711-02', deptCode: 'KV01', deptName: 'Kho nguyên vật liệu', code: 'TS-FKL-005', name: 'Xe nâng điện Komatsu 2.5 tấn', unit: 'Chiếc', qty: 2, status: '01 - Đang sử dụng', image: '/asset-images/forklift.jpg', caption: 'Xe nâng điện kho NVL' },
-  { doc: 'KK-6711-02', deptCode: 'KV01', deptName: 'Kho nguyên vật liệu', code: 'TS-PLJ-006', name: 'Xe nâng tay thủy lực Mitsubishi', unit: 'Chiếc', qty: 4, status: '02 - Chưa sử dụng', image: '/asset-images/pallet-jack.jpg', caption: 'Xe nâng tay khu xuất nhập' },
-  { doc: 'KK-6711-02', deptCode: 'KT01', deptName: 'Kỹ thuật & Cơ điện', code: 'TS-GEN-007', name: 'Máy phát điện dự phòng Cummins 500kVA', unit: 'Máy', qty: 1, status: '01 - Đang sử dụng', image: '/asset-images/generator.jpg', caption: 'Máy phát điện dự phòng nhà xưởng' },
-  { doc: 'KK-6711-02', deptCode: 'KT01', deptName: 'Kỹ thuật & Cơ điện', code: 'TS-AC-008', name: 'Điều hòa công nghiệp Chiller Trane', unit: 'Bộ', qty: 2, status: '03 - Hỏng chờ sửa', image: '/asset-images/air-conditioner.jpg', caption: 'Cụm làm mát mái xưởng' },
-  { doc: 'KK-6711-03', deptCode: 'IT01', deptName: 'Phòng Công nghệ thông tin', code: 'TS-SRV-009', name: 'Tủ rack máy chủ Dell PowerEdge 42U', unit: 'Tủ', qty: 1, status: '01 - Đang sử dụng', image: '/asset-images/server-rack.jpg', caption: 'Phòng máy chủ trung tâm' },
-  { doc: 'KK-6711-03', deptCode: 'IT01', deptName: 'Phòng Công nghệ thông tin', code: 'TS-LPT-010', name: 'Laptop Dell Latitude 5440', unit: 'Chiếc', qty: 5, status: '01 - Đang sử dụng', image: '/asset-images/laptop.jpg', caption: 'Laptop cấp phát nhân viên văn phòng' },
-  { doc: 'KK-6711-03', deptCode: 'IT01', deptName: 'Phòng Công nghệ thông tin', code: 'TS-PRN-011', name: 'Máy in tem mã vạch Zebra ZT411', unit: 'Máy', qty: 2, status: '01 - Đang sử dụng', image: '/asset-images/label-printer.jpg', caption: 'Máy in tem tài sản tại kho' },
-  { doc: 'KK-6711-03', deptCode: 'HC01', deptName: 'Hành chính & Thiết kế', code: 'TS-MON-012', name: 'Màn hình đồ họa Dell UltraSharp 27"', unit: 'Chiếc', qty: 4, status: '01 - Đang sử dụng', image: '/asset-images/monitor.jpg', caption: 'Màn hình phòng kỹ thuật thiết kế' },
-];
-
-const EXTRA_ASSET: MockAsset = {
-  doc: 'KK-6711-03',
-  deptCode: 'IT01',
-  deptName: 'Phòng Công nghệ thông tin',
-  code: 'TS-EX-099',
-  name: 'Laptop dự phòng ngoài danh sách',
-  unit: 'Chiếc',
-  qty: 0,
-  status: '02 - Chưa sử dụng',
-  image: '/asset-images/laptop.jpg',
-  caption: 'Phát hiện thêm trong đợt kiểm kê thực tế',
+const DEPARTMENTS: Record<string, string> = {
+  IT01: 'Phòng Công nghệ thông tin', HC01: 'Hành chính nhân sự', KT01: 'Kỹ thuật & Cơ điện',
+  KV01: 'Kho vận', SX01: 'Xưởng gia công', SX02: 'Dây chuyền đóng gói',
 };
 
-const PLANT_6712_ASSETS: MockAsset[] = PLANT_6711_ASSETS.slice(0, 6).map((a) => ({
-  ...a,
-  doc: a.doc.replace('6711', '6712'),
-}));
-
-const PLANT_6721_ASSETS: MockAsset[] = [
-  { doc: 'KK-6721-01', deptCode: 'LG01', deptName: 'Kho vận Miền Nam', code: 'TS-LG-001', name: 'Xe nâng điện Reach Truck Toyota 2 tấn', unit: 'Chiếc', qty: 3, status: '01 - Đang sử dụng', image: '/asset-images/forklift.jpg', caption: 'Xe nâng khu kệ cao Bình Dương' },
-  { doc: 'KK-6721-01', deptCode: 'LG01', deptName: 'Kho vận Miền Nam', code: 'TS-LG-002', name: 'Xe nâng tay thấp càng dài 2.5 tấn', unit: 'Chiếc', qty: 5, status: '01 - Đang sử dụng', image: '/asset-images/pallet-jack.jpg', caption: 'Xe nâng tay bốc xếp cửa xuất' },
-  { doc: 'KK-6721-01', deptCode: 'LG01', deptName: 'Kho vận Miền Nam', code: 'TS-LG-003', name: 'Hệ thống băng tải phân loại tự động', unit: 'Bộ', qty: 1, status: '01 - Đang sử dụng', image: '/asset-images/conveyor.jpg', caption: 'Băng tải phân loại tuyến HCM - Đồng Nai' },
-  { doc: 'KK-6721-01', deptCode: 'LG01', deptName: 'Kho vận Miền Nam', code: 'TS-LG-004', name: 'Máy quấn màng pallet tự động', unit: 'Máy', qty: 2, status: '01 - Đang sử dụng', image: '/asset-images/packaging-machine.jpg', caption: 'Khu đóng kiện xuất hàng' },
-  { doc: 'KK-6721-02', deptCode: 'KT02', deptName: 'Bảo trì thiết bị', code: 'TS-LG-005', name: 'Máy phát điện dự phòng Perkins 300kVA', unit: 'Máy', qty: 1, status: '01 - Đang sử dụng', image: '/asset-images/generator.jpg', caption: 'Trạm nguồn dự phòng kho Bình Dương' },
-  { doc: 'KK-6721-02', deptCode: 'KT02', deptName: 'Bảo trì thiết bị', code: 'TS-LG-006', name: 'Máy nén khí trục vít Kobelco 37kW', unit: 'Máy', qty: 1, status: '03 - Hỏng chờ sửa', image: '/asset-images/air-compressor.jpg', caption: 'Trạm khí nén bảo trì' },
-  { doc: 'KK-6721-02', deptCode: 'KT02', deptName: 'Bảo trì thiết bị', code: 'TS-LG-007', name: 'Máy in nhãn vận đơn Zebra ZT231', unit: 'Máy', qty: 4, status: '01 - Đang sử dụng', image: '/asset-images/label-printer.jpg', caption: 'Bàn điều phối xuất nhập kho' },
+/** Image name, code prefix, departments, unit, largest quantity, models. */
+const CATALOG: [string, string, string[], string, number, string[]][] = [
+  ['laptop', 'LPT', ['IT01', 'HC01', 'KT01'], 'Chiếc', 1, ['Laptop Dell Latitude 5440', 'Laptop Lenovo ThinkPad T14', 'Laptop HP EliteBook 840', 'MacBook Air M3 13 inch']],
+  ['desktop-pc', 'PC', ['IT01', 'HC01', 'KV01'], 'Bộ', 1, ['Máy tính để bàn Dell OptiPlex 7010', 'Máy tính HP ProDesk 400', 'Máy trạm Lenovo ThinkStation P3']],
+  ['monitor', 'MON', ['IT01', 'HC01', 'KT01'], 'Chiếc', 2, ['Màn hình Dell P2422H 24 inch', 'Màn hình LG 27UP850 27 inch', 'Màn hình Samsung S33A 24 inch']],
+  ['printer', 'PRN', ['HC01', 'KV01'], 'Máy', 1, ['Máy in laser HP LaserJet Pro M404', 'Máy in Canon LBP 226dw', 'Máy in Brother HL-L2366DW']],
+  ['photocopier', 'PHO', ['HC01'], 'Máy', 1, ['Máy photocopy Ricoh IM 3000', 'Máy photocopy Canon iR 2625']],
+  ['label-printer', 'LBL', ['KV01', 'SX02'], 'Máy', 1, ['Máy in tem Zebra ZT411', 'Máy in nhãn TSC TE210', 'Máy in tem Godex G500']],
+  ['network-switch', 'SW', ['IT01'], 'Thiết bị', 1, ['Switch Cisco Catalyst 9200L 24 cổng', 'Switch Aruba 2930F 48 cổng', 'Switch MikroTik CRS326']],
+  ['server-rack', 'SRV', ['IT01'], 'Tủ', 1, ['Máy chủ Dell PowerEdge R750', 'Máy chủ HPE ProLiant DL380', 'Tủ rack 42U kèm PDU']],
+  ['ups', 'UPS', ['IT01', 'KT01'], 'Bộ', 1, ['Bộ lưu điện APC Smart-UPS 3000VA', 'Bộ lưu điện Santak C3K', 'Bộ lưu điện Eaton 9PX']],
+  ['projector', 'PRJ', ['HC01'], 'Chiếc', 1, ['Máy chiếu Epson EB-X51', 'Máy chiếu ViewSonic PA503X']],
+  ['cctv', 'CAM', ['IT01', 'HC01'], 'Chiếc', 4, ['Camera Hikvision DS-2CD2143', 'Camera Dahua IPC-HFW2431', 'Camera Axis P3245']],
+  ['tablet', 'TAB', ['KV01', 'IT01'], 'Chiếc', 1, ['iPad 10.9 inch', 'Samsung Galaxy Tab Active4 Pro']],
+  ['barcode-scanner', 'PDA', ['KV01', 'SX02'], 'Chiếc', 1, ['Máy quét Zebra DS2208', 'PDA Zebra TC26', 'Máy quét Honeywell Voyager 1450g']],
+  ['office-desk', 'DSK', ['HC01', 'IT01'], 'Chiếc', 12, ['Bàn làm việc Hòa Phát 1m4', 'Bàn họp 12 chỗ', 'Cụm bàn làm việc 4 chỗ']],
+  ['office-chair', 'CHR', ['HC01', 'IT01'], 'Chiếc', 20, ['Ghế xoay lưới Hòa Phát GL309', 'Ghế công thái học Sihoo M57']],
+  ['filing-cabinet', 'CAB', ['HC01', 'KT01'], 'Chiếc', 6, ['Tủ hồ sơ sắt 4 ngăn', 'Tủ tài liệu Hòa Phát TU09K3']],
+  ['air-conditioner', 'AC', ['HC01', 'KT01'], 'Bộ', 2, ['Điều hòa Daikin Inverter 18.000 BTU', 'Điều hòa Panasonic 12.000 BTU', 'Điều hòa âm trần LG 36.000 BTU']],
+  ['refrigerator', 'REF', ['HC01'], 'Chiếc', 1, ['Tủ lạnh Panasonic 322 lít', 'Tủ lạnh Samsung Inverter 382 lít']],
+  ['fire-extinguisher', 'PCC', ['HC01', 'KV01', 'SX01'], 'Bình', 10, ['Bình chữa cháy bột ABC 8kg', 'Bình chữa cháy CO2 MT5']],
+  ['forklift', 'FKL', ['KV01'], 'Chiếc', 1, ['Xe nâng điện Komatsu 2.5 tấn', 'Xe nâng dầu Toyota 8FD30', 'Xe nâng Reach Truck Linde R16']],
+  ['pallet-jack', 'PLJ', ['KV01', 'SX02'], 'Chiếc', 4, ['Xe nâng tay Mitsubishi 2.5 tấn', 'Xe nâng tay điện Heli 1.5 tấn']],
+  ['truck', 'TRK', ['KV01'], 'Xe', 1, ['Xe tải Hino 5 tấn thùng kín', 'Xe tải Isuzu NQR 5.5 tấn']],
+  ['pickup', 'PKU', ['HC01', 'KV01'], 'Xe', 1, ['Xe bán tải Ford Ranger XLS', 'Xe bán tải Toyota Hilux']],
+  ['scissor-lift', 'LFT', ['KT01'], 'Chiếc', 1, ['Thang nâng cắt kéo Genie GS-1932', 'Thang nâng JLG 1930ES']],
+  ['pallet-rack', 'RCK', ['KV01'], 'Bộ', 8, ['Kệ pallet Selective 4 tầng', 'Kệ trung tải 5 tầng']],
+  ['cnc-machine', 'CNC', ['SX01'], 'Máy', 1, ['Trung tâm gia công CNC Makino a51', 'Máy phay CNC Haas VF-2', 'Máy CNC 5 trục DMG Mori']],
+  ['lathe', 'LTH', ['SX01'], 'Máy', 1, ['Máy tiện vạn năng Takisawa', 'Máy tiện CNC Okuma LB3000']],
+  ['milling-machine', 'MIL', ['SX01'], 'Máy', 1, ['Máy phay đứng Makino KE55', 'Máy phay vạn năng 6M82']],
+  ['drill-press', 'DRL', ['SX01', 'KT01'], 'Máy', 1, ['Máy khoan bàn Hồng Ký 13mm', 'Máy khoan cần Z3050']],
+  ['welding-machine', 'WLD', ['SX01', 'KT01'], 'Máy', 2, ['Máy hàn MIG Jasic 250A', 'Máy hàn TIG Panasonic YC-300']],
+  ['industrial-robot', 'ROB', ['SX01', 'SX02'], 'Bộ', 1, ['Robot hàn ABB IRB 1520', 'Robot gắp KUKA KR 10', 'Robot xếp pallet Fanuc M-410']],
+  ['air-compressor', 'CMP', ['KT01'], 'Máy', 1, ['Máy nén khí trục vít Atlas Copco GA37', 'Máy nén khí Hitachi 22kW']],
+  ['generator', 'GEN', ['KT01'], 'Máy', 1, ['Máy phát điện Cummins 500kVA', 'Máy phát điện Perkins 300kVA']],
+  ['water-pump', 'PMP', ['KT01'], 'Máy', 2, ['Bơm ly tâm Ebara 7.5kW', 'Bơm trục đứng Grundfos CR 32']],
+  ['electric-motor', 'MOT', ['KT01', 'SX01'], 'Chiếc', 3, ['Động cơ điện ABB 15kW', 'Động cơ giảm tốc Siemens 5.5kW']],
+  ['overhead-crane', 'CRN', ['SX01', 'KV01'], 'Bộ', 1, ['Cầu trục dầm đơn 5 tấn', 'Cầu trục dầm đôi 10 tấn']],
+  ['conveyor', 'CNV', ['SX02'], 'Bộ', 2, ['Băng tải con lăn 12m', 'Băng tải PVC 8m']],
+  ['packaging-machine', 'PKG', ['SX02'], 'Máy', 1, ['Máy đóng gói tự động Ishida', 'Máy quấn màng pallet', 'Máy dán thùng carton']],
+  ['stone-saw', 'SAW', ['SX01'], 'Máy', 1, ['Máy cắt đá cầu Breton', 'Máy cắt tia nước Flow Mach 3']],
+  ['scale', 'SCL', ['KV01', 'SX02'], 'Chiếc', 1, ['Cân sàn điện tử 3 tấn', 'Cân bàn CAS 300kg']],
+  ['electrical-cabinet', 'ELC', ['KT01'], 'Tủ', 1, ['Tủ điện phân phối MSB 1000A', 'Tủ điều khiển PLC Siemens']],
 ];
 
-function makeRecord(
-  asset: MockAsset,
-  period: string,
-  seq: number,
-  countedQty: number,
-  status: string,
-  note: string,
-  device: string,
-): InventoryRecord {
-  const mm = period.slice(0, 2);
-  const yyyy = `20${period.slice(2)}`;
-  const day = String(Math.min(10 + seq, 28)).padStart(2, '0');
-  const hh = String(8 + (seq % 8)).padStart(2, '0');
-  const mi = String((seq * 7) % 60).padStart(2, '0');
-  return {
-    transaction_id: `MOCK-${period}-${asset.doc.split('-')[1]}-${String(seq).padStart(6, '0')}`.replace(/[^A-Za-z0-9._:#-]/g, '') + `-${yyyy}${mm}${day}${hh}${mi}00-${String(seq).padStart(6, '0')}`.slice(-22),
-    document: asset.doc,
-    department_code: asset.deptCode,
-    department_name: asset.deptName,
-    asset_code: asset.code,
-    asset_name: asset.name,
-    unit: asset.unit,
-    book_quantity: asset.qty,
-    counted_quantity: countedQty,
-    status,
-    note,
-    performed_date: `${day}/${mm}/${yyyy}`,
-    performed_time: `${hh}:${mi}:00`,
-    device,
+const FAMILY = ['Nguyễn', 'Trần', 'Lê', 'Phạm', 'Hoàng', 'Vũ', 'Đặng', 'Bùi', 'Đỗ', 'Ngô'];
+const MIDDLE = ['Văn', 'Thị', 'Minh', 'Thu', 'Đức', 'Ngọc', 'Quang', 'Thanh'];
+const GIVEN = ['An', 'Bình', 'Chi', 'Dũng', 'Giang', 'Hải', 'Hương', 'Khánh', 'Linh', 'Long', 'Mai', 'Nam', 'Phương', 'Quân', 'Sơn', 'Trang', 'Tuấn', 'Yến'];
+
+/** A stable number in [0, 1) so that every run builds the same data. */
+const chance = (key: string) => parseInt(sha256Hex(key).slice(0, 8), 16) / 2 ** 32;
+const pick = <T>(list: T[], key: string): T => list[Math.floor(chance(key) * list.length)]!;
+const pad = (value: number, size: number) => String(value).padStart(size, '0');
+
+async function inChunks<T>(items: T[], size: number, job: (item: T) => Promise<unknown>) {
+  for (let i = 0; i < items.length; i += size) await Promise.all(items.slice(i, i + size).map(job));
+}
+
+function plantAssets(plant: string) {
+  return Array.from({ length: ASSETS_PER_PLANT }, (_, i) => {
+    const [image, prefix, departments, unit, most, models] = CATALOG[i % CATALOG.length]!;
+    const code = `${plant}-${prefix}-${pad(Math.floor(i / CATALOG.length) + 1, 3)}`;
+    const department = pick(departments, code + 'dept');
+    return {
+      image, code, department, unit, name: pick(models, code),
+      document: `KK-${plant}-${pad(Object.keys(DEPARTMENTS).indexOf(department) + 1, 2)}`,
+      quantity: 1 + Math.floor(chance(code + 'qty') * most),
+      since: `${pad(1 + Math.floor(chance(code + 'd') * 28), 2)}/${pad(1 + Math.floor(chance(code + 'm') * 12), 2)}/${2018 + Math.floor(chance(code + 'y') * 8)}`,
+    };
+  });
+}
+
+function statusOf(code: string, period: string) {
+  const n = chance(code + period + 'status');
+  return n < 0.82 ? '01' : n < 0.9 ? '02' : n < 0.93 ? '03' : n < 0.97 ? '06' : n < 0.99 ? '08' : '05';
+}
+
+export async function seed(store: Store, actor: string, images: string[], now = Date.now()) {
+  // Master data: add what is missing. A plant this script does not know means real data.
+  const current = await store.getMasterData();
+  const foreign = current?.plants.filter(p => !PLANTS.some(m => m.plant === p.plant)) ?? [];
+  if (foreign.length) throw new Error(`Dừng: danh mục có nhà máy ngoài bộ mock (${foreign.map(p => p.plant).join(', ')}).`);
+  const merge = <T>(old: T[] | undefined, extra: T[], key: (item: T) => string) =>
+    [...(old ?? []), ...extra.filter(item => !old?.some(o => key(o) === key(item)))];
+  const master: MasterData = {
+    plants: merge(current?.plants, PLANTS, p => p.plant),
+    statuses: merge(current?.statuses, STATUSES, s => s.code),
+    departments: merge(current?.departments, PLANTS.flatMap(({ plant }) =>
+      Object.entries(DEPARTMENTS).map(([code, name]) => ({ plant, code, name }))), d => d.plant + d.code),
   };
-}
+  if (!await store.saveMasterData(master, actor, Math.max(now, (current?.updated_at ?? 0) + 1), current?.updated_at ?? null)) {
+    throw new Error('Danh mục vừa thay đổi. Hãy chạy lại.');
+  }
+  const label = (code: string) => `${code} - ${master.statuses.find(s => s.code === code)!.name}`;
+  const departmentName = (plant: string, code: string) => master.departments.find(d => d.plant === plant && d.code === code)!.name;
 
-function makeBookValues(assets: MockAsset[], period: string) {
-  return [
-    BOOK_HEADER,
-    ...assets.map((a) => [a.doc, period, a.deptCode, a.deptName, a.code, a.name, a.unit, a.qty, a.status]),
-  ];
-}
-
-async function main() {
-  const cfg = loadConfig();
-  if (!cfg.supabaseUrl || !cfg.supabaseServiceRoleKey) {
-    throw new Error('Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY in backend/.env');
+  // Accounts: existing ones keep their password, name and rights.
+  const password_hash = hashPassword('1234');
+  const people = PLANTS.flatMap(({ plant, company_code }) => [
+    { identifier: `HCNS${plant}`, group: 'manager' as const },
+    { identifier: `IT${plant}`, group: 'it' as const },
+    ...Array.from({ length: STAFF_PER_PLANT }, (_, i) => ({ identifier: `NV${plant}${pad(i + 1, 2)}`, group: 'staff' as const })),
+  ].map(person => ({ ...person, plant, company_code,
+    name: `${pick(FAMILY, person.identifier + 'f')} ${pick(MIDDLE, person.identifier + 'm')} ${pick(GIVEN, person.identifier + 'g')}` })));
+  const { revision, ...policy } = await accessPolicy(store);
+  let added = 0;
+  await inChunks(people, 10, async ({ identifier, name, company_code, group, plant }) => {
+    const user = await store.createUser({ identifier, name, company_code, role: 'user', password_hash, must_change_password: false, now });
+    if (user === 'exists') return;
+    policy.users[user.id] = { group, overrides: {}, plants: [`${company_code}:${plant}`] };
+    added++;
+  });
+  policy.since ||= now;
+  if (added && !await store.savePolicy(revision, policy, actor, { identifier: `${added} tài khoản mock`, change: { groups: policy.groups } })) {
+    throw new Error('Phân quyền vừa thay đổi. Tài khoản mock mới đang ở nhóm mặc định, hãy gán lại trên Admin.');
   }
 
-  const store = new SupabaseStore(cfg.supabaseUrl, cfg.supabaseServiceRoleKey);
-  const now = Date.now();
+  await inChunks(PLANTS, 4, async ({ plant, company_code }) => {
+    const staff = people.filter(p => p.plant === plant && p.group === 'staff');
+    for (const identifier of ['NV001', 'NV002', 'NV003']) {
+      const user = await store.findUserByIdentifier(identifier);
+      if (user && !user.disabled_at && user.company_code === company_code) staff.push({ ...staff[0]!, identifier, name: user.name });
+    }
+    const holder = (code: string) => { const { identifier, name } = pick(staff, code + 'holder'); return `${identifier} - ${name}`; };
+    const assets = plantAssets(plant);
 
-  // 1. Admin + mock employees
-  await store.ensureDefaultAdmin({
-    identifier: cfg.defaultAdminId,
-    name: cfg.defaultAdminName,
-    password: cfg.defaultAdminPassword,
+    await store.upsertAssetMedia(assets.flatMap(asset => {
+      const files = images.filter(file => file.replace(/(-\d+)?\.jpg$/, '') === asset.image);
+      return files.length ? [{ asset_code: asset.code, image_url: '/asset-images/' + pick(files, asset.code + 'image'), caption: asset.name, updated_at: now }] : [];
+    }));
+
+    for (const period of PERIODS) {
+      const book = await store.getBook(plant, period);
+      if (book && isArchived(book.values[0]!)) continue;
+      const values: SheetCell[][] = [...(book?.values ?? [HEADER])];
+      const known = new Set(values.slice(1).map(bookKey));
+      let changed = !book;
+      // Older mock rows have no holder yet; rows this script made may be unassigned on purpose.
+      values.forEach((row, i) => {
+        if (!i || isArchived(row) || cellText(row[4]).startsWith(plant + '-') || getNamed(values, row, HOLDER_TITLE)) return;
+        setNamed(values, i, HOLDER_TITLE, holder(cellText(row[4])));
+        changed = true;
+      });
+      for (const asset of assets) {
+        const row = [asset.document, period, asset.department, departmentName(plant, asset.department), asset.code, asset.name,
+          asset.unit, asset.quantity, label(statusOf(asset.code, period))];
+        if (known.has(bookKey(row))) continue;
+        values.push(row);
+        setNamed(values, values.length - 1, DATE_TITLE, asset.since);
+        if (chance(asset.code + 'assigned') < 0.92) setNamed(values, values.length - 1, HOLDER_TITLE, holder(asset.code));
+        changed = true;
+      }
+      const version = Math.max(now, (book?.updated_at ?? 0) + 1);
+      if (book && changed) {
+        await commitBookChange(store, book, values, actor, version, { action: 'book.uploaded', targetType: 'book', targetId: `${plant}-${period}` });
+      } else if (changed) {
+        const { etag, rowCount } = validateBookValues(values);
+        await store.insertBook({ plant, period, etag, values, row_count: rowCount, updated_by: actor, updated_at: version });
+      }
+
+      const month = `20${period.slice(2)}${period.slice(0, 2)}`;
+      const progress = period === PERIODS.at(-1) ? 0.7 : 0.97;
+      const records = assets.flatMap((asset, i): InventoryRecord[] => {
+        const key = asset.code + period;
+        if (chance(key + 'count') >= progress) return [];
+        const off = chance(key + 'off') < 0.05 ? (chance(key + 'sign') < 0.7 ? -1 : 1) : 0;
+        const [day, hour, minute] = [pad(5 + (i % 20), 2), pad(8 + (i % 9), 2), pad((i * 7) % 60, 2)];
+        return [{
+          transaction_id: `MOCK-${plant}-${month}${day}${hour}${minute}00-${pad(i + 1, 6)}`,
+          document: asset.document, department_code: asset.department, department_name: departmentName(plant, asset.department),
+          asset_code: asset.code, asset_name: asset.name, unit: asset.unit, book_quantity: asset.quantity,
+          counted_quantity: asset.quantity + off, status: label(statusOf(asset.code, period)),
+          note: off < 0 ? 'Thiếu 1, đang cho bộ phận khác mượn' : off > 0 ? 'Thừa 1 so với sổ' : '',
+          performed_date: `${day}/${period.slice(0, 2)}/20${period.slice(2)}`, performed_time: `${hour}:${minute}:00`, device: `Zebra-TC26-${plant}`,
+        }];
+      });
+      // Two assets outside the document in every period.
+      records.push(...records.slice(0, 2).map((record, i) => ({ ...record, asset_code: `${plant}-NEW-${pad(i + 1, 3)}`, book_quantity: 0, counted_quantity: 1,
+        transaction_id: record.transaction_id.replace(/\d{6}$/, pad(900001 + i, 6)), note: 'Phát hiện thêm khi kiểm kê' })));
+      const receivedAt = Date.UTC(2000 + Number(period.slice(2)), Number(period.slice(0, 2)) - 1, 25, 3);
+      for (let i = 0; i < records.length; i += 50) {
+        await store.insertInventoryRows({ plant, period, taker: staff[(i / 50) % staff.length]!.identifier, receivedAt, records: records.slice(i, i + 50) });
+      }
+      const mistaken = { ...records[0]!, transaction_id: records[0]!.transaction_id.replace(/\d{6}$/, '900009'), note: 'Quét trùng' };
+      await store.insertInventoryRows({ plant, period, taker: staff[0]!.identifier, receivedAt, records: [mistaken] });
+      await store.markRowDeleted({ plant, period, transaction_id: mistaken.transaction_id, user: staff[0]!.identifier, device: mistaken.device, receivedAt });
+    }
   });
+  return { users: added, assets: PLANTS.length * ASSETS_PER_PLANT, books: PLANTS.length * PERIODS.length };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const cfg = loadConfig();
+  if (!cfg.supabaseUrl || !cfg.supabaseServiceRoleKey) throw new Error('Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY in backend/.env');
+  const store = new SupabaseStore(cfg.supabaseUrl, cfg.supabaseServiceRoleKey);
+  await store.ensureDefaultAdmin({ identifier: cfg.defaultAdminId, name: cfg.defaultAdminName, password: cfg.defaultAdminPassword });
   const admin = await store.findUserByIdentifier(cfg.defaultAdminId);
   if (!admin) throw new Error('Could not resolve admin user');
-
-  for (const emp of [
-    { identifier: 'NV001', name: 'Nguyễn Minh Quân', company_code: '6710' },
-    { identifier: 'NV002', name: 'Trần Thu Hà', company_code: '6710' },
-    { identifier: 'NV003', name: 'Lê Hoàng Nam', company_code: '6720' },
-  ]) {
-    await store.createUser({
-      ...emp,
-      role: 'user',
-      password_hash: hashPassword('1234'),
-      must_change_password: false,
-      now,
-    });
-  }
-
-  // 2. Master data
-  await store.saveMasterData(
-    {
-      plants: [
-        { company_code: '6710', company_name: 'Casla Group', plant: '6711', plant_name: 'Nhà máy Hà Nam' },
-        { company_code: '6710', company_name: 'Casla Group', plant: '6712', plant_name: 'Kho Trung chuyển Miền Bắc' },
-        { company_code: '6720', company_name: 'Casla Logistics', plant: '6721', plant_name: 'Nhà máy Bình Dương' },
-      ],
-      statuses: [
-        { code: '01', name: 'Đang sử dụng', default_quantity: 1 },
-        { code: '02', name: 'Chưa sử dụng', default_quantity: 1 },
-        { code: '03', name: 'Hỏng chờ sửa', default_quantity: 1 },
-        { code: '04', name: 'Thất lạc', default_quantity: 0 },
-        { code: '05', name: 'Thanh lý', default_quantity: 0 },
-      ],
-      departments: [
-        { plant: '6711', code: 'SX01', name: 'Xưởng CNC & Gia công' },
-        { plant: '6711', code: 'SX02', name: 'Dây chuyền đóng gói' },
-        { plant: '6711', code: 'KV01', name: 'Kho nguyên vật liệu' },
-        { plant: '6711', code: 'KT01', name: 'Kỹ thuật & Cơ điện' },
-        { plant: '6711', code: 'IT01', name: 'Phòng Công nghệ thông tin' },
-        { plant: '6711', code: 'HC01', name: 'Hành chính & Thiết kế' },
-        { plant: '6712', code: 'SX01', name: 'Khu vực đóng gói' },
-        { plant: '6712', code: 'KV01', name: 'Kho trung chuyển' },
-        { plant: '6721', code: 'LG01', name: 'Kho vận Miền Nam' },
-        { plant: '6721', code: 'KT02', name: 'Bảo trì thiết bị' },
-      ],
-    },
-    admin.id,
-    now,
-  );
-
-  // 3. Asset media
-  const mediaItems = [...PLANT_6711_ASSETS, EXTRA_ASSET, ...PLANT_6721_ASSETS].map((a) => ({
-    asset_code: a.code,
-    image_url: a.image,
-    caption: a.caption,
-    updated_at: now,
-  }));
-  await store.upsertAssetMedia(mediaItems);
-
-  // 4. Historical completed/mostly completed periods across Q1-Q4 2026
-  const historicalSpecs: { plant: string; period: string; assets: MockAsset[]; taker: string; device: string; skipLast: number }[] = [
-    { plant: '6711', period: '0326', assets: PLANT_6711_ASSETS, taker: 'NV001', device: 'Zebra-TC26-A', skipLast: 0 },
-    { plant: '6711', period: '0626', assets: PLANT_6711_ASSETS, taker: 'NV002', device: 'Zebra-TC26-B', skipLast: 0 },
-    { plant: '6711', period: '0926', assets: PLANT_6711_ASSETS, taker: 'NV001', device: 'Zebra-TC26-A', skipLast: 1 },
-    { plant: '6711', period: '1126', assets: PLANT_6711_ASSETS, taker: 'NV002', device: 'Zebra-TC26-B', skipLast: 1 },
-    { plant: '6712', period: '1226', assets: PLANT_6712_ASSETS, taker: 'NV002', device: 'Zebra-TC26-B', skipLast: 2 },
-    { plant: '6721', period: '0926', assets: PLANT_6721_ASSETS, taker: 'NV003', device: 'Zebra-TC26-MN', skipLast: 0 },
-    { plant: '6721', period: '1226', assets: PLANT_6721_ASSETS, taker: 'NV003', device: 'Zebra-TC26-MN', skipLast: 1 },
-  ];
-
-  for (const spec of historicalSpecs) {
-    const validated = validateBookValues(makeBookValues(spec.assets, spec.period));
-    await store.saveBook({
-      plant: spec.plant,
-      period: spec.period,
-      etag: validated.etag,
-      values: validated.values,
-      row_count: validated.rowCount,
-      updated_by: admin.id,
-      updated_at: now - 3600_000,
-    });
-    const toScan = spec.assets.slice(0, spec.assets.length - spec.skipLast);
-    const records = toScan.map((a, idx) =>
-      makeRecord(
-        a,
-        spec.period,
-        idx + 1,
-        (a.code === 'TS-PLJ-006' && spec.period === '0926') ||
-          (a.code === 'TS-LG-002' && spec.period === '1226')
-          ? a.qty - 1
-          : a.qty,
-        a.status,
-        a.code === 'TS-PLJ-006' && spec.period === '0926'
-          ? 'Thiếu 1 xe đang bảo dưỡng'
-          : a.code === 'TS-LG-002' && spec.period === '1226'
-            ? 'Thiếu 1 xe nâng đang cho kho vệ tinh mượn'
-            : 'Đã kiểm kê đủ',
-        spec.device,
-      ),
-    );
-    await store.insertInventoryRows({
-      plant: spec.plant,
-      period: spec.period,
-      taker: spec.taker,
-      receivedAt: now - 1000 * 60 * 60,
-      records,
-    });
-  }
-
-  // 5. Active current period 1226 for plant 6711 with rich states:
-  //    matched, uncounted (2), diff (1), damaged status (1), extra out-of-doc (1), deleted scan (1)
-  const validated1226 = validateBookValues(makeBookValues(PLANT_6711_ASSETS, '1226'));
-  await store.saveBook({
-    plant: '6711',
-    period: '1226',
-    etag: validated1226.etag,
-    values: validated1226.values,
-    row_count: validated1226.rowCount,
-    updated_by: admin.id,
-    updated_at: now,
-  });
-
-  const recs1226: InventoryRecord[] = [
-    makeRecord(PLANT_6711_ASSETS[0]!, '1226', 1, 2, '01 - Đang sử dụng', 'Hoạt động bình thường', 'Zebra-TC26-A'),
-    makeRecord(PLANT_6711_ASSETS[1]!, '1226', 2, 1, '01 - Đang sử dụng', 'Đã dán lại tem mới', 'Zebra-TC26-A'),
-    makeRecord(PLANT_6711_ASSETS[2]!, '1226', 3, 1, '01 - Đang sử dụng', 'OK', 'Zebra-TC26-A'),
-    makeRecord(PLANT_6711_ASSETS[3]!, '1226', 4, 2, '01 - Đang sử dụng', 'OK', 'Zebra-TC26-B'),
-    makeRecord(PLANT_6711_ASSETS[4]!, '1226', 5, 2, '01 - Đang sử dụng', 'Đủ 2 xe nâng tại kho', 'Zebra-TC26-B'),
-    // Diff: book=4, counted=3
-    makeRecord(PLANT_6711_ASSETS[5]!, '1226', 6, 3, '02 - Chưa sử dụng', 'Thiếu 1 chiếc đang cho xưởng B mượn', 'Zebra-TC26-B'),
-    makeRecord(PLANT_6711_ASSETS[6]!, '1226', 7, 1, '01 - Đang sử dụng', 'Đủ điều kiện vận hành', 'Zebra-TC26-A'),
-    // Damaged status
-    makeRecord(PLANT_6711_ASSETS[7]!, '1226', 8, 2, '03 - Hỏng chờ sửa', '1 máy lỗi block lạnh chờ kỹ thuật', 'Zebra-TC26-A'),
-    makeRecord(PLANT_6711_ASSETS[8]!, '1226', 9, 1, '01 - Đang sử dụng', 'OK', 'Zebra-TC26-C'),
-    // Extra out-of-document asset
-    makeRecord(EXTRA_ASSET, '1226', 10, 1, '02 - Chưa sử dụng', 'Phát hiện thêm tại phòng IT', 'Zebra-TC26-C'),
-    // Mistaken scan that will be marked deleted
-    makeRecord(PLANT_6711_ASSETS[0]!, '1226', 11, 1, '01 - Đang sử dụng', 'Quét trùng nhầm', 'Zebra-TC26-A'),
-  ];
-  await store.insertInventoryRows({
-    plant: '6711',
-    period: '1226',
-    taker: 'NV001',
-    receivedAt: now,
-    records: recs1226,
-  });
-
-  // Mark mistaken scan #11 as deleted
-  await store.markRowDeleted({
-    plant: '6711',
-    period: '1226',
-    transaction_id: recs1226[10]!.transaction_id,
-    user: 'NV001',
-    device: 'Zebra-TC26-A',
-    receivedAt: now + 60_000,
-  });
-
-  const summaries = await store.listReportSummaries();
-  console.log('Seed completed! Periods in Supabase:', JSON.stringify(summaries, null, 2));
+  console.log('Đã nạp dữ liệu mock:', await seed(store, admin.id, await fs.readdir(new URL('../public/asset-images', import.meta.url))));
 }
-
-main().catch((err) => {
-  console.error('Seed failed:', err);
-  process.exit(1);
-});

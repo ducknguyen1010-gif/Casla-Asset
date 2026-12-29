@@ -62,6 +62,7 @@ export const ACTION_LABEL: Record<string, string> = {
   'asset.create': 'Tạo tài sản',
   'asset.update': 'Sửa tài sản',
   'asset.archive': 'Đánh dấu xóa tài sản',
+  'asset.repair': 'Cập nhật sửa chữa, hủy phế',
   'book.uploaded': 'Tải lên dữ liệu DataKK',
   'book.deleted': 'Xóa DataKK (nhật ký cũ)',
   'book.archive': 'Đánh dấu xóa DataKK',

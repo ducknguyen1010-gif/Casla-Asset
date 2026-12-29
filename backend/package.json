@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "start": "tsx src/server.ts",
+    "seed:mock": "tsx scripts/seed-mock.ts",
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p test",
     "test": "vitest run"
   },

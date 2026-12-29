@@ -30,6 +30,8 @@ const FIELD_LABEL: Record<string, string> = {
   previous_version: 'phiên bản trước',
   version: 'phiên bản sau',
   document: 'chứng từ',
+  holder_before: 'người quản lý trước',
+  holder: 'người quản lý',
   before: 'trước',
   after: 'sau',
   period: 'kỳ',

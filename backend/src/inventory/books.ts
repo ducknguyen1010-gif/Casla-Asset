@@ -28,6 +28,65 @@ export function bookKey(row: SheetCell[]) {
   return doc && code ? JSON.stringify([doc.replace(/\s+/g, ' '), code.replace(/\s+/g, ' ')]) : '';
 }
 
+// Optional columns found by title among cells 10 to 30, so the nine fixed columns never move.
+export const HOLDER_TITLE = 'Người quản lý';
+export const STATUS_AT_TITLE = 'Ngày cập nhật trạng thái';
+
+function namedColumn(header: SheetCell[], title: string) {
+  return header.findIndex((cell, i) => i > 8 && i < 30 && titleKey(cell).replace(/^mã người/, 'người') === titleKey(title));
+}
+
+/** The holder cell is "NV001 - Họ tên" or only the user's identifier. */
+export function heldBy(header: SheetCell[], identifier: string) {
+  const column = namedColumn(header, HOLDER_TITLE);
+  return (row: SheetCell[]) => column > 0 &&
+    cellText(row[column]).split(' - ')[0]!.trim().toLowerCase() === identifier.toLowerCase();
+}
+
+export function getNamed(values: SheetCell[][], row: SheetCell[] | undefined, title: string) {
+  return cellText(row?.[namedColumn(values[0]!, title)]);
+}
+
+/** Replaces the header and the row with copies: the caller may still need the originals to roll back. */
+export function setNamed(values: SheetCell[][], index: number, title: string, value: string) {
+  let column = namedColumn(values[0]!, title);
+  if (column < 0) {
+    if (!value) return;
+    const free = (i: number) => values.every(row => !cellText((isArchived(row) ? unmark(row) : row)[i]));
+    column = Array.from({ length: 21 }, (_, i) => i + 9).find(free) ?? -1;
+    if (column < 0) throw new ApiError(409, 'book_full', `Sổ đã dùng hết 30 cột, không thêm được cột ${title}.`);
+    values[0] = withCell(values[0]!, column, title);
+  }
+  values[index] = withCell(values[index]!, column, value);
+}
+
+function withCell(row: SheetCell[], column: number, value: string) {
+  const next = [...row, ...Array<SheetCell>(Math.max(0, column - row.length)).fill('')];
+  next[column] = value;
+  return next;
+}
+
+/** An imported file without the holder column keeps the holders already known for the plant. */
+export function carryHolders(values: SheetCell[][], source: SheetCell[][] | undefined) {
+  if (!source || namedColumn(values[0]!, HOLDER_TITLE) > 0) return;
+  const holders = new Map<string, string>();
+  for (const row of source.slice(1)) {
+    const holder = getNamed(source, row, HOLDER_TITLE);
+    if (holder) holders.set(bookKey(row), holder).set(cellText(row[4]), holder);
+  }
+  for (let i = 1; i < values.length; i++) {
+    const row = values[i]!;
+    const holder = holders.get(bookKey(row)) ?? holders.get(cellText(row[4]));
+    if (holder && !isArchived(row)) setNamed(values, i, HOLDER_TITLE, holder);
+  }
+}
+
+const plain = (value: unknown) => cellText(value).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase();
+// Whole words: "chuyển" without its marks also contains "huy".
+export const isScrapped = (status: unknown) => /\bhuy\b/.test(plain(status));
+/** The states IT moves a device between: in use, under repair, scrapped. */
+export const isRepairStatus = (status: unknown) => /\b(dang su dung|sua|huy)\b/.test(plain(status));
+
 export async function commitBookChange(db: Store, book: InventoryBookRow, values: SheetCell[][],
   actor: string, now: number, audit: Pick<AuditInput, 'action' | 'targetType' | 'targetId' | 'detail'>) {
   const { etag, rowCount } = validateBookValues(values);
@@ -106,6 +165,7 @@ const identity = {
 
 export const assetChange = z.discriminatedUnion('operation', [
   z.object({ ...identity, operation: z.literal('archive') }).strict(),
+  z.object({ ...identity, operation: z.literal('repair'), statusCode: field(20) }).strict(),
   z.object({
     ...identity,
     operation: z.enum(['create', 'update']),
@@ -114,5 +174,6 @@ export const assetChange = z.discriminatedUnion('operation', [
     unit: field(30),
     quantity: z.number().finite().min(0).max(1_000_000_000),
     statusCode: field(20),
+    holder: z.string().trim().max(64).optional(),
   }).strict(),
 ]);

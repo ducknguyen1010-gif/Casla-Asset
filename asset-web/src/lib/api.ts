@@ -240,7 +240,7 @@ export function getBookData(plant: string, period: string) {
 }
 
 export function changeAsset(plant: string, period: string, body: {
-  operation: 'create' | 'update' | 'archive';
+  operation: 'create' | 'update' | 'archive' | 'repair';
   version: number;
   document: string;
   assetCode: string;
@@ -249,6 +249,7 @@ export function changeAsset(plant: string, period: string, body: {
   unit?: string;
   quantity?: number;
   statusCode?: string;
+  holder?: string;
 }) {
   return request('POST', `/inventory/${encodeURIComponent(plant)}/${encodeURIComponent(period)}/assets`, body);
 }
@@ -256,7 +257,7 @@ export function changeAsset(plant: string, period: string, body: {
 export async function getReportRecords(plant: string, period: string): Promise<unknown[][]> {
   const data = await request<{ values?: unknown[][] }>(
     'GET',
-    `/inventory/${encodeURIComponent(plant)}/${encodeURIComponent(period)}/records?layout=2`,
+    `/inventory/${encodeURIComponent(plant)}/${encodeURIComponent(period)}/records?layout=2&portal=1`,
   );
   return Array.isArray(data.values) ? data.values : [];
 }

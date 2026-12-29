@@ -3,6 +3,8 @@ import {
   computeDashboard,
   formatQuarterKey,
   inventoryReports,
+  isRepairStatus,
+  mapSemanticStatus,
   qrPayload,
   qrSvgDataUrl,
   mergeAssets,
@@ -71,6 +73,21 @@ describe('asset-web data aggregator', () => {
     ]);
     expect(merged.assets.some(a => a.assetCode === 'TS001')).toBe(false);
     expect(merged.countRows).toHaveLength(8);
+  });
+
+  it('reads the holder and lets a later repair status win over an older scan only', () => {
+    const at = (statusAt: string) => mergeAssets(parseBookSheet([
+      [...bookValues[0]!, 'Ghi chú', 'Mã người quản lý', 'Ngày cập nhật trạng thái'],
+      ['DOC01', '1226', 'BP1', 'Sản xuất', 'TS001', 'Máy', 'Cái', 2, '06 - Đang sửa chữa', '', 'NV001 - Quân', statusAt],
+    ]), parseCountSheet(countValues)).find(a => a.assetCode === 'TS001')!;
+    expect(at('02/01/2027 08:00:00')).toMatchObject({ holder: 'NV001 - Quân', latestStatus: '06 - Đang sửa chữa', semanticStatus: 'MAINTENANCE' });
+    expect(at('30/11/2026 08:00:00')).toMatchObject({ latestStatus: '01 - Đang sử dụng', semanticStatus: 'IN_USE' });
+  });
+
+  it('does not read "chuyển" as "hủy"', () => {
+    expect(['Hủy phế', 'Huỷ phế', 'Đang sửa chữa', 'Đang sử dụng', 'Điều chuyển', 'Chưa sử dụng'].map(isRepairStatus))
+      .toEqual([true, true, true, true, false, false]);
+    expect(mapSemanticStatus('09 - Điều chuyển')).not.toBe('DISPOSED');
   });
 
   it('normalizes Vietnamese text for diacritic-insensitive search', () => {

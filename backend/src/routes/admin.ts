@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { requireAdmin } from '../auth/middleware';
-import { bookConflict, bookKey, bookUploadSchema, commitBookChange, isArchived, markArchived, unmark, validateBookValues } from '../inventory/books';
+import { bookConflict, bookKey, bookUploadSchema, carryHolders, commitBookChange, isArchived, markArchived, unmark, validateBookValues } from '../inventory/books';
 import { buildReportWorkbook } from '../inventory/export-excel';
 import { cellText, PERIOD_PATTERN, PLANT_PATTERN, periodFileNames } from '../inventory/files';
 import { ApiError, readJson, readQuery } from '../lib/http';
@@ -451,10 +451,15 @@ admin.put('/books/:plant/:period', async (c) => {
         incoming.set(key, copies - 1);
       }
     }
+    carryHolders(values, book.values);
     if (values.length > 20_000) throw new ApiError(409, 'book_full', 'Sổ vượt giới hạn dòng kể cả tài sản đã đánh dấu xóa.');
     const { rowCount, etag } = await commitBookChange(db, book, values, actor, now, audit);
     return c.json({ ok: true, plant, period, row_count: rowCount, etag });
   }
+  const order = (p: string) => p.slice(2) + p.slice(0, 2);
+  const earlier = (await db.listBooks()).filter(b => b.plant === plant && !b.archived && order(b.period) < order(period))
+    .sort((a, b) => order(b.period).localeCompare(order(a.period)))[0];
+  if (earlier) carryHolders(values, (await db.getBook(plant, earlier.period))?.values);
   const { rowCount, etag } = validateBookValues(values);
   const created = await db.insertBook({ plant, period, etag, values, row_count: rowCount, updated_by: actor, updated_at: now });
   if (!created) throw bookConflict();

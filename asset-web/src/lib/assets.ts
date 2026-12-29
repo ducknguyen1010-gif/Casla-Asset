@@ -4,6 +4,8 @@ export type SemanticStatus = 'IN_USE' | 'AVAILABLE' | 'MAINTENANCE' | 'LOST' | '
 export type InventoryState = 'MATCHED' | 'UNCOUNTED' | 'DIFF' | 'EXTRA';
 
 export interface BookAsset {
+  holder?: string;
+  statusAt?: string;
   inServiceDate?: string;
   document: string;
   departmentCode: string;
@@ -49,6 +51,8 @@ export interface CountRecord {
 }
 
 export interface AssetViewModel {
+  holder?: string;
+  statusAt?: string;
   inServiceDate?: string;
   key: string;
   document: string;
@@ -128,7 +132,7 @@ export const SEMANTIC_LABEL: Record<SemanticStatus, string> = {
   AVAILABLE: 'Sẵn sàng / Khớp',
   MAINTENANCE: 'Hỏng / Bảo trì',
   LOST: 'Thất lạc / Ngoài CT',
-  DISPOSED: 'Thanh lý / Khác',
+  DISPOSED: 'Hủy phế / Thanh lý',
 };
 
 /** Vietnamese diacritic-insensitive normalization (matches QLTS asset-table). */
@@ -198,7 +202,7 @@ export function splitStatus(cell: unknown): { code: string; name: string; label:
 export function mapSemanticStatus(statusLabel: string): SemanticStatus {
   const normalized = plain(statusLabel);
   if (!normalized) return 'AVAILABLE';
-  if (normalized.includes('thanh ly') || normalized.includes('huy') || normalized.includes('xoa')) return 'DISPOSED';
+  if (normalized.includes('thanh ly') || /\bhuy\b/.test(normalized) || normalized.includes('xoa')) return 'DISPOSED';
   if (normalized.includes('mat') || normalized.includes('that lac') || normalized.includes('khong tim')) return 'LOST';
   if (normalized.includes('hong') || normalized.includes('sua') || normalized.includes('bao tri')) return 'MAINTENANCE';
   if (normalized.startsWith('01') || normalized.includes('dang su dung')) return 'IN_USE';
@@ -208,6 +212,9 @@ export function mapSemanticStatus(statusLabel: string): SemanticStatus {
 
 export function parseBookSheet(values: unknown[][]): BookAsset[] {
   if (values.length <= 1) return [];
+  const column = (title: string) => (values[0] ?? []).findIndex((header, i) => i > 8 && plain(cellText(header)).replace(/^ma nguoi/, 'nguoi') === title);
+  const holderIndex = column('nguoi quan ly');
+  const statusAtIndex = column('ngay cap nhat trang thai');
   const dateIndex = (values[0] ?? []).findIndex(header => ['ngay dua vao su dung', 'ngay dua vao sd'].includes(plain(cellText(header))));
   const out: BookAsset[] = [];
   for (let i = 1; i < values.length; i++) {
@@ -224,6 +231,8 @@ export function parseBookSheet(values: unknown[][]): BookAsset[] {
       assetCode,
       assetName: cellText(row[5]),
       inServiceDate: cellText(row[dateIndex]),
+      holder: cellText(row[holderIndex]),
+      statusAt: cellText(row[statusAtIndex]),
       unit: cellText(row[6]),
       bookQuantity: cellNumber(row[7]),
       statusCode: status.code,
@@ -274,6 +283,12 @@ export function parseCountSheet(values: unknown[][]): CountRecord[] {
   return out;
 }
 
+/** The statuses IT moves a device between, as the server accepts them. */
+export const isRepairStatus = (name: string) => /\b(dang su dung|sua|huy)\b/.test(plain(name));
+
+/** "dd/MM/yyyy HH:mm:ss" as a sortable text. */
+const stampKey = (stamp: string) => stamp.replace(/^(\d\d)\/(\d\d)\/(\d{4})/, '$3$2$1');
+
 const assetKey = (document: string, assetCode: string) => `${document}::${assetCode}`;
 
 export function mergeAssets(bookRows: BookAsset[], countRows: CountRecord[]): AssetViewModel[] {
@@ -292,6 +307,8 @@ export function mergeAssets(bookRows: BookAsset[], countRows: CountRecord[]): As
       assetCode: row.assetCode,
       assetName: row.assetName,
       inServiceDate: row.inServiceDate,
+      holder: row.holder,
+      statusAt: row.statusAt,
       departmentCode: row.departmentCode,
       departmentName: row.departmentName,
       unit: row.unit,
@@ -360,6 +377,8 @@ export function mergeAssets(bookRows: BookAsset[], countRows: CountRecord[]): As
     if (item.outOfDocument && !item.scanCount) continue;
     item.records.sort((a, b) => b.stt - a.stt);
     item.difference = item.countedQuantity - item.bookQuantity;
+    // A status set on the portal after the last scan is the current one.
+    if (item.statusAt && stampKey(item.statusAt) >= stampKey(item.latestTime)) item.latestStatus = item.bookStatus;
     item.semanticStatus = mapSemanticStatus(item.latestStatus || item.bookStatus);
     if (item.outOfDocument) {
       item.inventoryState = 'EXTRA';

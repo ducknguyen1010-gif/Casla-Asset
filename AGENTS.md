@@ -13,10 +13,12 @@
 
 - Một tài sản gắn với nhà máy, kỳ, chứng từ và mã tài sản. Dùng phiên bản `updated_at` khi ghi để phát hiện xung đột. Giữ nội dung các cột bổ sung của DataKK.
 - File nhập cho phép tối đa 30 cột. Phần tử thứ 31 dành cho cờ `DELETED` trên dòng tiêu đề (cả sổ) hoặc dòng tài sản (từng tài sản). Ba phần tử tiếp theo lưu thời điểm, người đánh dấu và độ dài ban đầu. Dùng `isArchived`, `markArchived` và `unmark`. Không xóa vật lý hoặc ghi đè dòng ẩn. Giữ riêng hai cấp đánh dấu khi khôi phục. Phân biệt cờ này với cờ xóa giao dịch kiểm kê.
-- Kiểm tra quyền nhà máy và nhật ký `asset.create`, `asset.update`, `asset.archive`, `asset.restore`, `book.archive` và `book.restore` trên backend. Chỉ Admin được xem danh sách đã đánh dấu và khôi phục. Dùng `commitBookChange` cho cập nhật sổ đã tồn tại. Thay đổi sổ và ghi log là hai lệnh Supabase, có hoàn tác theo phiên bản khi ghi log lỗi. Giữ kiểm thử xung đột và lỗi ghi.
+- Kiểm tra quyền nhà máy và nhật ký `asset.create`, `asset.update`, `asset.repair`, `asset.archive`, `asset.restore`, `book.archive` và `book.restore` trên backend. Chỉ Admin được xem danh sách đã đánh dấu và khôi phục. Dùng `commitBookChange` cho cập nhật sổ đã tồn tại. Thay đổi sổ và ghi log là hai lệnh Supabase, có hoàn tác theo phiên bản khi ghi log lỗi. Giữ kiểm thử xung đột và lỗi ghi.
+- Cột `Người quản lý` và `Ngày cập nhật trạng thái` nằm trong 30 cột đầu, tìm theo tiêu đề. Đọc, ghi bằng `heldBy`, `getNamed`, `setNamed` trong `backend/src/inventory/books.ts`. Trạng thái IT đặt sau lượt quét gần nhất sẽ thay trạng thái quét trên Portal.
 - QR phải tương thích với `parseAssetQr` của Flutter. Kiểm tra UTF-8, nhãn từng dòng và vùng trắng quanh mã khi thay mẫu in.
 
 ## Quyền nghiệp vụ
 
 - Giữ vai trò hệ thống tách khỏi chức danh. Xác thực từng API trong `backend/src/routes/inventory.ts` theo `accessFor` và phạm vi công ty giao với nhà máy. Đồng bộ các quyền với Admin, Portal và Flutter.
+- Không có quyền `view_all` thì chỉ được nhận tài sản mình đứng tên. Mọi API trả dòng sổ, giao dịch, ảnh hoặc số đếm phải qua `visibleBook`, `visibleRecords`. ETag của bản lọc phải khác ETag của sổ đầy đủ. Quyền `repair` chỉ đổi giữa đang sử dụng, sửa chữa và hủy phế.
 - Chỉ đọc quyền hiệu lực từ `public.access_policy`. Ghi bằng RPC `save_access_policy` kèm nhật ký thay đổi, không lưu cấu hình vào `audit_log`. Dùng MemoryStore để kiểm thử thay đổi quyền, gồm gán hàng loạt, ngoại lệ, thu hồi khi đang đăng nhập và xung đột phiên bản.

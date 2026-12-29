@@ -1,13 +1,14 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { showDialog } from '../../../design-system/dialog';
 import { changeAsset, getMaster, type MasterData, type PeriodSummary } from '../lib/api';
-import { formatPeriod, splitStatus, type AssetViewModel } from '../lib/assets';
+import { formatPeriod, isRepairStatus, splitStatus, type AssetViewModel } from '../lib/assets';
 
 export type AssetEdit = { operation: 'create'; asset?: undefined } |
-  { operation: 'update' | 'archive'; asset: AssetViewModel };
+  { operation: 'update' | 'archive' | 'repair'; asset: AssetViewModel };
 
-export function AssetEditor({ edit, periods, versions, onClose, onSaved }: {
+export function AssetEditor({ edit, canAssign, periods, versions, onClose, onSaved }: {
   edit: AssetEdit;
+  canAssign: boolean;
   periods: PeriodSummary[];
   versions: Record<string, number>;
   onClose: () => void;
@@ -15,7 +16,8 @@ export function AssetEditor({ edit, periods, versions, onClose, onSaved }: {
 }) {
   const { operation, asset } = edit;
   const archive = operation === 'archive';
-  const title = archive ? 'Đánh dấu xóa' : asset ? 'Sửa tài sản' : 'Tạo tài sản';
+  const repair = operation === 'repair';
+  const title = archive ? 'Đánh dấu xóa' : repair ? 'Cập nhật sửa chữa' : asset ? 'Sửa tài sản' : 'Tạo tài sản';
   const books = periods.filter(p => versions[`${p.plant}-${p.period}`]);
   const [scope, setScope] = useState(asset ? `${asset.plant}-${asset.period}` :
     books.length === 1 ? `${books[0]!.plant}-${books[0]!.period}` : '');
@@ -28,7 +30,8 @@ export function AssetEditor({ edit, periods, versions, onClose, onSaved }: {
   }, [archive]);
 
   const departments = master?.departments.filter(d => d.plant === plant) ?? [];
-  const statusCode = splitStatus(asset?.bookStatus).code;
+  const statuses = master?.statuses.filter(s => !repair || isRepairStatus(s.name)) ?? [];
+  const statusCode = splitStatus(repair ? asset?.latestStatus : asset?.bookStatus).code;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -43,7 +46,9 @@ export function AssetEditor({ edit, periods, versions, onClose, onSaved }: {
         operation, version,
         document: asset?.document ?? text('document'),
         assetCode: asset?.assetCode ?? text('assetCode'),
-        ...(!archive && {
+        ...(repair && { statusCode: text('statusCode') }),
+        ...(!archive && !repair && {
+          ...(canAssign && { holder: text('holder').split(' - ')[0]!.trim() }),
           assetName: text('assetName'), departmentCode: text('departmentCode'),
           unit: text('unit'), quantity: Number(text('quantity')), statusCode: text('statusCode'),
         }),
@@ -77,6 +82,8 @@ export function AssetEditor({ edit, periods, versions, onClose, onSaved }: {
           <p>Dòng này sẽ ẩn khỏi danh sách, báo cáo tài sản và tem QR của kỳ trên. Sổ vẫn giữ dòng gốc và lịch sử kiểm kê.</p>
         ) : (
           <fieldset className="asset-fields" disabled={busy || !master}>
+            {repair ? <p>Chọn Đang sửa chữa khi phải giữ máy lâu, Đang sử dụng khi đã bàn giao lại, Hủy phế khi không sửa được.
+              Đã hủy phế thì chỉ người có quyền sửa tài sản mới đổi lại được.</p> : <>
             {!asset && <>
               <label>Chứng từ<input name="document" required maxLength={60} /></label>
               <label>Mã tài sản<input name="assetCode" required maxLength={40} /></label>
@@ -92,12 +99,16 @@ export function AssetEditor({ edit, periods, versions, onClose, onSaved }: {
             </label>
             <label>Đơn vị tính<input name="unit" required maxLength={30} defaultValue={asset?.unit} /></label>
             <label>Số lượng sổ sách<input type="number" name="quantity" required min="0" max="1000000000" step="any" defaultValue={asset?.bookQuantity ?? 1} /></label>
+            </>}
             <label>Trạng thái
               <select key={String(Boolean(master))} name="statusCode" required defaultValue={statusCode}>
                 <option value="">Chọn trạng thái</option>
-                {master?.statuses.map(s => <option key={s.code} value={s.code}>{s.code} · {s.name}</option>)}
+                {statuses.map(s => <option key={s.code} value={s.code}>{s.code} · {s.name}</option>)}
               </select>
             </label>
+            {canAssign && !repair && <label>Mã người quản lý
+              <input name="holder" maxLength={200} defaultValue={asset?.holder} placeholder="Ví dụ NV001, để trống nếu chưa giao" />
+            </label>}
           </fieldset>
         )}
         {error && <p role="alert" className="notice notice-error">{error}</p>}
@@ -105,7 +116,7 @@ export function AssetEditor({ edit, periods, versions, onClose, onSaved }: {
           <button className="btn" type="button" disabled={busy} onClick={onClose}>Hủy</button>
           <button className={archive ? 'btn archive-action' : 'btn btn-primary'}
             disabled={busy || (!archive && !master) || !versions[scope]}>
-            {busy ? 'Đang lưu…' : archive ? title : 'Lưu tài sản'}
+            {busy ? 'Đang lưu…' : archive ? title : repair ? 'Lưu trạng thái' : 'Lưu tài sản'}
           </button>
         </div>
       </form>

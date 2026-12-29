@@ -876,6 +876,7 @@ export class SupabaseStore implements Store {
         .select('plant, period, deleted, received_at')
         .order('plant', { ascending: true })
         .order('period', { ascending: true })
+        .order('transaction_id')
         .range(from, from + pageSize - 1);
       if (error) throw new Error(`listReportSummaries failed: ${error.message}`);
       const rows = data ?? [];
@@ -909,9 +910,15 @@ export class SupabaseStore implements Store {
   }
 
   async listAssetMedia(): Promise<AssetMediaRow[]> {
-    const { data, error } = await this.client.from('asset_media').select('asset_code, image_url, caption, updated_at');
-    if (error) throw new Error(`listAssetMedia failed: ${error.message}`);
-    return (data ?? []).map((r) => ({
+    const data: Record<string, unknown>[] = [];
+    for (let from = 0; ; from += 1000) {
+      const page = await this.client.from('asset_media').select('asset_code, image_url, caption, updated_at')
+        .order('asset_code').range(from, from + 999);
+      if (page.error) throw new Error(`listAssetMedia failed: ${page.error.message}`);
+      data.push(...page.data);
+      if (page.data.length < 1000) break;
+    }
+    return data.map((r) => ({
       asset_code: String(r.asset_code),
       image_url: String(r.image_url),
       caption: r.caption ? String(r.caption) : null,
