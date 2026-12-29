@@ -3,8 +3,8 @@ import type { Context } from 'hono';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { buildScopedReportWorkbook, type ScopedReportSection } from '../inventory/export-excel';
-import { assetChange, bookConflict, bookKey, commitBookChange, getNamed, heldBy, HOLDER_TITLE, isArchived, isRepairStatus,
-  isScrapped, markArchived, setNamed, STATUS_AT_TITLE, type SheetCell } from '../inventory/books';
+import { assetChange, assetTransfer, belongsTo, bookConflict, bookKey, commitBookChange, getNamed, HOLDER_TITLE, isArchived, isRepairStatus,
+  isScrapped, markArchived, moveText, parseMove, personCode, setNamed, STATUS_AT_TITLE, USER_TITLE, type SheetCell } from '../inventory/books';
 import { cellText, PERIOD_PATTERN, PLANT_PATTERN, periodFileNames } from '../inventory/files';
 import { COLUMN, formatReportPayload, type LedgerRow } from '../inventory/ledger';
 import { masterNotFound, plantForbidden, plantNotFound } from '../inventory/master';
@@ -29,8 +29,9 @@ const SHEET_HEADERS = { 'Content-Type': 'application/json; charset=utf-8', 'Cach
 inventory.use('*', async (c, next) => {
   const user = await c.get('db').findUserById(c.get('auth').sub);
   if (!user || user.disabled_at !== null || user.deleted_at !== null) throw sessionInvalid();
-  const { rights, plants } = accessFor(user, await accessPolicy(c.get('db')));
-  c.set('inventoryUser', { rights, plants, identifier: user.identifier,
+  const { rights, plants, people = [] } = accessFor(user, await accessPolicy(c.get('db')));
+  const team = people.length && !rights.includes('view_all') ? await c.get('db').accessTargets(people) : [];
+  c.set('inventoryUser', { rights, plants, identifier: user.identifier, team: [user, ...team].map(u => u.identifier),
     company_code: user.role === 'admin' ? ALL_COMPANIES : user.company_code });
   requireRight(c, 'view');
   await next();
@@ -50,10 +51,10 @@ function inScope(c: Context<AppEnv>, p: { company_code: string; plant: string })
 
 const seesAll = (c: Context<AppEnv>) => c.get('inventoryUser').rights.includes('view_all');
 
-/** Without view_all a user only sees the assets registered under their own name. */
+/** Without view_all a user only sees what they, or the people assigned to them, manage or use. */
 function visibleBook(c: Context<AppEnv>, values: SheetCell[][]): SheetCell[][] {
   if (seesAll(c) || !values.length) return values;
-  return [values[0]!, ...values.slice(1).filter(heldBy(values[0]!, c.get('inventoryUser').identifier))];
+  return [values[0]!, ...values.slice(1).filter(belongsTo(values[0]!, c.get('inventoryUser').team))];
 }
 
 /** `scans` also keeps the rows the user counted: the scanner lists them and can mark them deleted. */
@@ -94,6 +95,28 @@ inventory.get('/master', async (c) => {
   const allowed = new Set(plants.map((plant) => plant.plant));
   const departments = master.departments.filter((department) => allowed.has(department.plant));
   return c.json({ rights: c.get('inventoryUser').rights, plants, statuses: master.statuses, departments }, 200, { 'Cache-Control': 'no-store' });
+});
+
+/** The people this account may hand assets to. */
+inventory.get('/people', async c => {
+  const { rights, team } = c.get('inventoryUser');
+  if (!rights.some(r => r === 'transfer' || r === 'create' || r === 'update')) requireRight(c, 'transfer');
+  const db = c.get('db');
+  const master = await db.getMasterData();
+  const companies = new Set(master?.plants.filter(p => inScope(c, p)).map(p => p.company_code));
+  const own = new Set(team.map(code => code.toLowerCase()));
+  const people: { identifier: string; name: string; company_code: string }[] = [];
+  for (let offset = 0; ; offset += 200) {
+    const { users, total } = await db.listUsers({ status: 'active', limit: 200, offset }, Date.now());
+    for (const { identifier, name, company_code, role } of users) {
+      if (seesAll(c) ? role !== 'admin' && (company_code === ALL_COMPANIES || companies.has(company_code)) : own.has(identifier.toLowerCase())) {
+        people.push({ identifier, name, company_code });
+      }
+    }
+    if (!users.length || offset + users.length >= total) break;
+  }
+  people.sort((a, b) => a.identifier.localeCompare(b.identifier));
+  return c.json({ people }, 200, { 'Cache-Control': 'no-store' });
 });
 
 function toYearMonth(period: string): number {
@@ -420,7 +443,7 @@ inventory.get('/:plant/:period/data', async (c) => {
   const fresh = c.req.query('fresh') === 'true';
   // A filtered copy has its own tag: a device holding the full book must not get a 304 for it.
   const etag = seesAll(c) ? book.etag
-    : `"${book.etag.replaceAll('"', '')}-${sha256Hex(c.get('inventoryUser').identifier.toLowerCase()).slice(0, 8)}"`;
+    : `"${book.etag.replaceAll('"', '')}-${sha256Hex('v2|' + c.get('inventoryUser').team.join('|').toLowerCase()).slice(0, 8)}"`;
   const held = fresh ? undefined : c.req.header('If-None-Match');
   if (held && held === etag) {
     return c.body(null, 304, { ETag: etag, 'Cache-Control': 'no-store' });
@@ -438,14 +461,22 @@ const recordsQuery = z.object({ layout: z.enum(['1', '2']).optional(), portal: z
 
 const statusCode = (cell: unknown) => cellText(cell).split('-')[0]!.trim().padStart(2, '0');
 
-/** The cell to write for a requested holder; undefined keeps the current one. */
-async function holderCell(c: Context<AppEnv>, company: string, wanted: string | undefined, values: SheetCell[][], previous?: SheetCell[]) {
-  if (wanted === undefined || (previous && wanted && heldBy(values[0]!, wanted)(previous))) return undefined;
-  if (!wanted && !getNamed(values, previous, HOLDER_TITLE)) return undefined;
-  if (!seesAll(c) && wanted.toLowerCase() !== c.get('inventoryUser').identifier.toLowerCase()) {
-    throw new ApiError(403, 'permission_denied', 'Bạn không có quyền giao tài sản cho người khác.');
+/** The cell to write for a requested person; undefined keeps the current one. */
+async function personCell(c: Context<AppEnv>, company: string, wanted: string | undefined, current: string) {
+  if (wanted === undefined || personCode(wanted) === personCode(current)) return undefined;
+  return wanted ? assignee(c, company, wanted) : clearPerson(c);
+}
+
+function clearPerson(c: Context<AppEnv>) {
+  if (!seesAll(c)) throw new ApiError(403, 'permission_denied', 'Bạn không có quyền bỏ người đứng tên.');
+  return '';
+}
+
+/** Without view_all, assets can only be handed to oneself or to the people one manages. */
+async function assignee(c: Context<AppEnv>, company: string, wanted: string) {
+  if (!seesAll(c) && !c.get('inventoryUser').team.some(code => code.toLowerCase() === wanted.toLowerCase())) {
+    throw new ApiError(403, 'permission_denied', 'Bạn chỉ được giao tài sản cho người mình quản lý.');
   }
-  if (!wanted) return '';
   const user = await c.get('db').findUserByIdentifier(wanted);
   if (!user || user.disabled_at !== null || (user.company_code !== ALL_COMPANIES && user.company_code !== company)) {
     throw new ApiError(400, 'invalid_holder', `Không có tài khoản ${wanted} đang hoạt động trong công ty này.`);
@@ -477,6 +508,7 @@ inventory.post('/:plant/:period/assets', async c => {
   const { identifier } = c.get('inventoryUser');
   let next: SheetCell[];
   let holder: string | undefined;
+  let usedBy: string | undefined;
   if (input.operation === 'archive') {
     next = markArchived(previous!, now, identifier);
   } else if (input.operation === 'repair') {
@@ -488,7 +520,8 @@ inventory.post('/:plant/:period/assets', async c => {
     next = Array.from({ length: Math.max(9, previous!.length) }, (_, i) => previous![i] ?? '');
     next[8] = `${status.code} - ${status.name}`;
   } else {
-    holder = await holderCell(c, company, input.holder ?? (previous || seesAll(c) ? undefined : identifier), book.values, previous);
+    holder = await personCell(c, company, input.holder ?? (previous || seesAll(c) ? undefined : identifier), getNamed(book.values, previous, HOLDER_TITLE));
+    usedBy = await personCell(c, company, input.usedBy, getNamed(book.values, previous, USER_TITLE));
     const master = await db.getMasterData();
     const dept = master?.departments.find(d => d.plant === plant && d.code === input.departmentCode);
     const status = master?.statuses.find(s => s.code === input.statusCode);
@@ -501,6 +534,7 @@ inventory.post('/:plant/:period/assets', async c => {
   const index = previous ? values.indexOf(previous) : values.length;
   values[index] = next;
   if (holder !== undefined) setNamed(values, index, HOLDER_TITLE, holder);
+  if (usedBy !== undefined) setNamed(values, index, USER_TITLE, usedBy);
   // Lets the portal show this status over an older scan of the same period.
   if (input.operation === 'repair' ||
     (input.operation === 'update' && statusCode(next[8]) !== statusCode(previous?.[8]))) {
@@ -510,9 +544,80 @@ inventory.post('/:plant/:period/assets', async c => {
     action: `asset.${input.operation}`, targetType: 'asset', targetId: input.assetCode,
     detail: { identifier: input.assetCode, document: input.document, before: previous?.slice(0, 9) ?? null,
       after: input.operation === 'archive' ? 'Đã đánh dấu xóa' : next.slice(0, 9),
-      ...(holder !== undefined && { holder_before: getNamed(book.values, previous, HOLDER_TITLE), holder }) },
+      ...(holder !== undefined && { holder_before: getNamed(book.values, previous, HOLDER_TITLE), holder }),
+      ...(usedBy !== undefined && { used_by_before: getNamed(book.values, previous, USER_TITLE), used_by: usedBy }) },
   });
   return c.json({ ok: true, version: now });
+});
+
+const historyQuery = z.object({ document: z.string().min(1).max(64), code: z.string().min(1).max(64) });
+
+/** Every change of manager or user of one asset, in all periods of the plant. */
+inventory.get('/:plant/:period/history', async c => {
+  const { plant, period } = readPeriod(c);
+  await authorizePlant(c, plant);
+  const { document, code } = readQuery(c, historyQuery);
+  const db = c.get('db');
+  const book = await db.getBook(plant, period);
+  const wanted = bookKey([document, '', '', '', code]);
+  if (!book || isArchived(book.values[0]!)
+    || !visibleBook(c, book.values).slice(1).some(row => !isArchived(row) && bookKey(row) === wanted)) {
+    throw new ApiError(404, 'not_found', 'Không tìm thấy tài sản này.');
+  }
+  const entries = (await db.listHandovers(plant, code)).map(({ id, action, detail, created_at, actor_identifier, actor_name }) => {
+    const { holder, holder_before, used_by, used_by_before } = detail as Record<string, string | undefined>;
+    const single = (role: string, before?: string, after?: string) => after === undefined ? []
+      : [{ document: String(detail?.document ?? ''), role, before: before || 'chưa giao', after: after || 'chưa giao' }];
+    const changes = Array.isArray(detail?.moves)
+      ? detail.moves.flatMap(text => parseMove(String(text), code) ?? [])
+      : [...single('người quản lý', holder_before, holder), ...single('người sử dụng', used_by_before, used_by)];
+    return { id, action, at: created_at, by: [actor_identifier, actor_name].filter(Boolean).join(' - '),
+      period: String(detail?.period ?? ''), changes };
+  }).filter(entry => entry.changes.length);
+  return c.json({ entries }, 200, { 'Cache-Control': 'no-store' });
+});
+
+/** Moves the chosen assets to another manager, another user of the device, or both. All or nothing. */
+inventory.post('/:plant/:period/transfer', async c => {
+  const { plant, period } = readPeriod(c);
+  const company = await authorizePlant(c, plant);
+  requireRight(c, 'transfer');
+  const input = await readJson(c, assetTransfer);
+  const db = c.get('db');
+  const book = await db.getBook(plant, period);
+  if (!book || isArchived(book.values[0]!) || book.updated_at !== input.version) throw bookConflict();
+  const people: [string, string][] = [];
+  if (input.holder) people.push([HOLDER_TITLE, await assignee(c, company, input.holder)]);
+  if (input.usedBy) people.push([USER_TITLE, await assignee(c, company, input.usedBy)]);
+
+  const found = new Map<string, number[]>();
+  const visible = new Set(visibleBook(c, book.values));
+  book.values.forEach((row, i) => {
+    if (i && !isArchived(row) && visible.has(row)) found.set(bookKey(row), [...found.get(bookKey(row)) ?? [], i]);
+  });
+  const values = [...book.values];
+  const moves: string[] = [];
+  const codes = new Set<string>();
+  for (const { document, assetCode } of input.assets) {
+    const [index, ...copies] = found.get(bookKey([document, '', '', '', assetCode])) ?? [];
+    if (index === undefined || copies.length) {
+      throw new ApiError(409, 'asset_not_unique', `Không tìm thấy một dòng sổ duy nhất còn hiệu lực của ${assetCode}.`);
+    }
+    for (const [title, person] of people) {
+      const before = getNamed(values, values[index], title);
+      if (personCode(before) === personCode(person)) continue;
+      setNamed(values, index, title, person);
+      moves.push(moveText(assetCode, document, title, before, person));
+      codes.add(assetCode);
+    }
+  }
+  if (!moves.length) throw new ApiError(400, 'nothing_to_transfer', 'Các tài sản đã chọn đang thuộc người này.');
+  const now = Math.max(Date.now(), book.updated_at + 1);
+  await commitBookChange(db, book, values, c.get('auth').sub, now, {
+    action: 'asset.transfer', targetType: 'asset', targetId: [...codes][0]!,
+    detail: { identifier: [...codes].join(', '), moves },
+  });
+  return c.json({ ok: true, version: now, moved: codes.size });
 });
 
 async function scopedRows(c: Context<AppEnv>, plant: string, period: string, scans: boolean) {

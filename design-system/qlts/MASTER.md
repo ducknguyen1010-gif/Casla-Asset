@@ -23,7 +23,7 @@ Web theo chế độ màu hệ điều hành. Flutter hiện dùng giao diện s
 
 - Dùng font hệ thống trên web và Roboto trên Flutter. Giữ dấu tiếng Việt khi xuống dòng. Căn cột số theo hàng đơn vị, dùng số có chiều rộng cố định, ghi rõ đơn vị tính.
 - Dùng khoảng cách theo bội số 4 px. Ô nhập và nút chuẩn bo 8 px, khối nội dung web bo 12 px. Dùng viền mảnh giữa các vùng dữ liệu.
-- Admin ưu tiên bảng và thao tác hàng loạt. Trên màn hình hẹp, tab và bảng rộng cuộn trong vùng riêng. Portal giữ bộ lọc công ty, nhà máy và thời gian phía trên nội dung. Dưới hoặc bằng 700 px, báo cáo chuyển hàng thành nhóm có nhãn.
+- Admin ưu tiên bảng và thao tác hàng loạt. Thanh bên màu nhận diện có logo CASLA và menu con khai báo tại `admin-web/src/lib/nav.ts`, mỗi trang một chức năng. Dưới hoặc bằng 960 px, menu thu vào nút Menu. Bảng rộng cuộn trong vùng riêng. Portal giữ bộ lọc công ty, nhà máy và thời gian phía trên nội dung. Dưới hoặc bằng 700 px, báo cáo chuyển hàng thành nhóm có nhãn.
 - Trên PDA, ưu tiên thao tác quét và giữ focus ô nhập. Nút chính của theme Flutter cao tối thiểu 52 đơn vị logic. Không dùng chữ gợi ý thay cho nhãn.
 - Hộp thoại web dùng `<dialog>` cùng [showDialog](../dialog.ts). Cung cấp tên truy cập, nút đóng và Escape. Khóa thao tác đóng khi yêu cầu đang xử lý. Kiểm tra focus trở lại nút mở và phím tắt không tác động trang nền.
 - Hiển thị riêng trạng thái tải, lỗi và không có dữ liệu. Bản in phải giữ tiêu đề, phạm vi và điều kiện lọc, ẩn thanh điều hướng và nút.

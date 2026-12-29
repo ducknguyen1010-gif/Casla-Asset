@@ -17,8 +17,10 @@ const ERROR_LIMIT = 50;
 
 type RowNote = { text: string; tone: 'good' | 'warn' | 'accent' };
 
-export function MasterDataPage() {
-  const [importing, setImporting] = useState(false);
+const VIEWS = ['plants', 'statuses', 'departments'] as const;
+
+export function MasterDataPage({ view }: { view: (typeof VIEWS)[number] | 'master-import' }) {
+  const importing = view === 'master-import';
   const [stored, setStored] = useState<StoredMaster | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [file, setFile] = useState<{ name: string; parsed: ParsedMaster } | null>(null);
@@ -98,7 +100,6 @@ export function MasterDataPage() {
           : 'chưa lưu bộ phận nào (backend chưa được deploy bản mới)';
       setSaved(`Đã lưu ${result.plants} nhà máy, ${result.statuses} trạng thái, ${departments}. App nhận danh mục mới ở lần tải kế tiếp.`);
       reset();
-      setImporting(false);
       await load();
     } catch (failure) {
       setSaveError(describeError(failure));
@@ -115,28 +116,15 @@ export function MasterDataPage() {
   return (
     <section className="stack master">
       <div className="stack">
-        <div className="row master-header">
-          <div>
-            <h1>{importing ? 'Nhập danh mục từ Excel' : 'Danh mục'}</h1>
-            {stored?.updated_at && (
-              <p className="muted">Cập nhật {formatDateTime(stored.updated_at)}{stored.updated_by && <> bởi {stored.updated_by}</>}</p>
-            )}
-          </div>
-          <div className="row">
-            <button type="button" className="button" disabled={saving || reading} onClick={() => {
-              reset();
-              setSaved(null);
-              setImporting(!importing);
-            }}>{importing ? 'Quay lại danh mục' : 'Nhập Excel'}</button>
-            {importing && <button type="button" className="button button-primary row" disabled={saving || reading} onClick={() => picker.current?.click()}>
+        {importing && <div className="row">
+            <button type="button" className="button button-primary row" disabled={saving || reading} onClick={() => picker.current?.click()}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                 <path d="M12 16V3m-6 6 6-6 6 6M3 15v5h18v-5" />
               </svg>
               {reading ? 'Đang đọc…' : file ? 'Chọn file khác' : 'Tải Excel lên'}
-            </button>}
+            </button>
             <input hidden ref={picker} type="file" aria-label="Chọn file Master Data" accept=".xlsx" onChange={choose} onClick={(e) => { e.currentTarget.value = ''; }} />
-          </div>
-        </div>
+        </div>}
         {importing && <details className="master-help muted" open={!file}>
           <summary>Hướng dẫn tải Master Data.xlsx</summary>
           <p>Khi Kế toán cập nhật file, hãy tải lại tại đây. Dữ liệu lưu trực tiếp trong Supabase. File cần có 3 sheet:</p>
@@ -217,7 +205,7 @@ export function MasterDataPage() {
           </p>
         )}
         {stored && (
-          <Catalog plants={stored.plants ?? []} statuses={stored.statuses ?? []} departments={stored.departments ?? []}
+          <Catalog fixed={VIEWS.findIndex(name => name === view)} plants={stored.plants ?? []} statuses={stored.statuses ?? []} departments={stored.departments ?? []}
             version={stored.updated_at} onSaved={async message => { setSaved(message); await load(); }} />
         )}
       </div>}
@@ -410,6 +398,8 @@ function normalizeSearch(value: string) {
 }
 
 type CatalogProps = Pick<ParsedMaster, 'plants' | 'statuses' | 'departments'> & {
+  /** Shows this one list, without tabs. */
+  fixed?: number;
   notes?: Map<string, RowNote>;
   version?: number | null;
   onSaved?: (message: string) => Promise<void>;
@@ -421,10 +411,10 @@ function entryLabel({ kind, entry }: MasterEntry) {
   return `${prefix}${entry.code} · ${entry.name}`;
 }
 
-function Catalog({ plants, statuses, departments, notes, version, onSaved }: CatalogProps) {
+function Catalog({ fixed, plants, statuses, departments, notes, version, onSaved }: CatalogProps) {
   const [dialog, setDialog] = useState<EntryDialog | null>(null);
   const id = useId();
-  const [active, setActive] = useState(0);
+  const [active, setActive] = useState(fixed ?? 0);
   const [query, setQuery] = useState('');
   const [plant, setPlant] = useState('');
   const counts = useMemo(() => {
@@ -460,7 +450,7 @@ function Catalog({ plants, statuses, departments, notes, version, onSaved }: Cat
 
   return (
     <>
-      <div className="master-tabs" role="tablist" aria-label={notes ? 'Xem trước Excel' : 'Danh mục đang dùng'}>
+      {fixed === undefined && <div className="master-tabs" role="tablist" aria-label={notes ? 'Xem trước Excel' : 'Danh mục đang dùng'}>
         {tabs.map(({ label }, index) => (
           <button key={label} type="button" role="tab" id={id + '-' + index} aria-controls={id}
             aria-selected={index === active} tabIndex={index === active ? 0 : -1}
@@ -476,8 +466,8 @@ function Catalog({ plants, statuses, departments, notes, version, onSaved }: Cat
             {label} <span>{totals[index]}</span>
           </button>
         ))}
-      </div>
-      <div role="tabpanel" id={id} aria-labelledby={id + '-' + active} className="stack">
+      </div>}
+      <div {...(fixed === undefined && { role: 'tabpanel', id, 'aria-labelledby': id + '-' + active })} className="stack">
         <div className="row">
           <label className="master-search">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">

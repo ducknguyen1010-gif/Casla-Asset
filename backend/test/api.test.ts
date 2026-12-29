@@ -756,11 +756,135 @@ describe('Casla-Asset-Local backend API', () => {
     expect(await codes(staff, '0127')).toEqual(['A2']);
   });
 
+  it('chia cấp quản lý theo công ty và theo nhân viên, bàn giao tài sản giữa hai người', async () => {
+    const auth = { Authorization: 'Bearer ' + (await loginAs('admin', 'test-only-admin')).access_token };
+    const plant = (company_code: string, code: string) => ({ company_code, company_name: company_code, plant: code, plant_name: code });
+    await jsonReq('POST', '/admin/master-data', { plants: [plant('6710', '6711'), plant('6720', '6721'), plant('6730', '6731')],
+      statuses: [{ code: '01', name: 'Đang sử dụng', default_quantity: 1 }], departments: [{ plant: '6711', code: 'BP', name: 'Kho' }] }, auth);
+    const make = async (identifier: string, company_code = '6710') => {
+      const { id } = (await jsonReq('POST', '/admin/users', { identifier, name: 'Tên ' + identifier, company_code, password: '1234' }, auth)).data.user;
+      return { id, who: { Authorization: 'Bearer ' + (await loginAs(identifier, '1234', 'web')).access_token } };
+    };
+    const [a, b, d, other, lead, boss] = [await make('NV001'), await make('NV002'), await make('NV003'),
+      await make('NV900', '6720'), await make('QLN1'), await make('QLCT1', '*')];
+    const grant = async (id: string, body: Record<string, unknown>) => jsonReq('POST', '/admin/access',
+      { revision: (await jsonReq('GET', '/admin/access', undefined, auth)).data.revision, ids: [id], overrides: {}, ...body }, auth);
+    for (const { id } of [a, b, d]) await grant(id, { group: 'staff' });
+    expect((await grant(lead.id, { group: 'lead', people: [other.id] })).data.error.code).toBe('invalid_people');
+    expect((await grant(lead.id, { group: 'lead', people: [a.id, b.id] })).status).toBe(200);
+    expect((await grant(boss.id, { group: 'director', plants: ['6710:6711', '6720:6721'] })).status).toBe(200);
+
+    const header = ['Chứng từ', 'Kỳ', 'Mã BP', 'BP', 'Mã tài sản', 'Tên', 'ĐVT', 'SL', 'Trạng thái', 'Người quản lý', 'Người sử dụng'];
+    const row = (code: string, holder: string, usedBy: string) => ['D1', '1226', 'BP', 'Kho', code, 'Máy', 'Cái', 1, '01 - Đang sử dụng', holder, usedBy];
+    for (const p of ['6711', '6721', '6731']) {
+      await jsonReq('PUT', `/admin/books/${p}/1226`, { values: [header, row('A1', 'NV001', 'NV001'), row('A2', 'NV003', 'NV002'), row('A3', 'NV003', ''), row('A4', '', '')] }, auth);
+    }
+    const book = async (who: Record<string, string>, held = '') => jsonReq('GET', '/inventory/6711/1226/data?portal=1', undefined, { ...who, ...(held && { 'If-None-Match': held }) });
+    const codes = async (who: Record<string, string>) => (await book(who)).data.values.slice(1).map((r: string[]) => r[4]);
+    // The person using a device sees it too; the team manager sees their people's assets only.
+    expect(await codes(a.who)).toEqual(['A1']);
+    expect(await codes(b.who)).toEqual(['A2']);
+    expect(await codes(lead.who)).toEqual(['A1', 'A2']);
+    expect(await codes(boss.who)).toEqual(['A1', 'A2', 'A3', 'A4']);
+    expect((await jsonReq('GET', '/inventory/periods', undefined, boss.who)).data.companies.map((x: { company_code: string }) => x.company_code)).toEqual(['6710', '6720']);
+    expect((await jsonReq('GET', '/inventory/6731/1226/data', undefined, boss.who)).status).toBe(403);
+    const names = async (who: Record<string, string>) => (await jsonReq('GET', '/inventory/people', undefined, who)).data.people?.map((p: { identifier: string }) => p.identifier);
+    expect(await names(lead.who)).toEqual(['NV001', 'NV002', 'QLN1']);
+    expect(await names(boss.who)).toEqual(['NV001', 'NV002', 'NV003', 'NV900', 'QLCT1', 'QLN1']);
+    expect((await jsonReq('GET', '/inventory/people', undefined, a.who)).status).toBe(403);
+
+    // Changing who the manager looks after must not be hidden by a 304.
+    const tag = (await book(lead.who)).headers.get('ETag')!;
+    expect((await book(lead.who, tag)).status).toBe(304);
+    await grant(lead.id, { group: 'lead', people: [a.id] });
+    expect((await book(lead.who, tag)).status).toBe(200);
+    expect(await codes(lead.who)).toEqual(['A1']);
+    // Leaving people out keeps them.
+    await grant(lead.id, { group: 'lead' });
+    expect(await codes(lead.who)).toEqual(['A1']);
+    await grant(lead.id, { group: 'lead', people: [a.id, b.id] });
+
+    const version = async () => (await store.getBook('6711', '1226'))!.updated_at;
+    const move = async (who: Record<string, string>, assetCodes: string[], to: Record<string, string>, v?: number) => jsonReq('POST', '/inventory/6711/1226/transfer',
+      { version: v ?? await version(), assets: assetCodes.map(assetCode => ({ document: 'D1', assetCode })), ...to }, who);
+    const people = async () => (await store.getBook('6711', '1226'))!.values.slice(1).map(r => [r[9], r[10]]);
+    const before = await people();
+    const stale = await version();
+    expect((await move(a.who, ['A1'], { holder: 'NV002' })).status).toBe(403);
+    expect((await move(lead.who, ['A1'], { holder: 'NV003' })).status).toBe(403);
+    expect((await move(lead.who, ['A1', 'A3'], { holder: 'NV002' })).data.error.code).toBe('asset_not_unique');
+    expect((await move(boss.who, ['A1'], { holder: 'NV900' })).data.error.code).toBe('invalid_holder');
+    expect((await move(boss.who, ['A1'], {})).status).toBe(400);
+    expect((await move(boss.who, ['A1'], { holder: 'nv001' })).data.error.code).toBe('nothing_to_transfer');
+    expect(await people()).toEqual(before);
+
+    expect((await move(lead.who, ['A1', 'A1'], { holder: 'nv002' })).data).toMatchObject({ moved: 1 });
+    expect(await people()).toEqual([['NV002 - Tên NV002', 'NV001'], ...before.slice(1)]);
+    expect((await move(boss.who, ['A1'], { holder: 'NV001' }, stale)).status).toBe(409);
+    expect((await move(auth, ['A3', 'A4'], { holder: 'NV001', usedBy: 'NV002' })).data).toMatchObject({ moved: 2 });
+    expect((await people()).slice(2)).toEqual([['NV001 - Tên NV001', 'NV002 - Tên NV002'], ['NV001 - Tên NV001', 'NV002 - Tên NV002']]);
+    const log = (await jsonReq('GET', '/admin/audit?action=asset.transfer', undefined, auth)).data.entries;
+    expect(log.map((e: { actor_identifier: string }) => e.actor_identifier)).toEqual(['admin', 'QLN1']);
+    expect(log[1].detail).toMatchObject({ identifier: 'A1', moves: ['A1 (D1) người quản lý: NV001 → NV002 - Tên NV002'] });
+
+    // Importing a book logs each person it changes, and the asset's page shows all of them.
+    const file = (await store.getBook('6711', '1226'))!.values.map(r => [...r]);
+    file[1]![9] = 'NV003'; file[2]![10] = '';
+    expect((await jsonReq('PUT', '/admin/books/6711/1226', { values: file }, auth)).status).toBe(200);
+    const upload = (await jsonReq('GET', '/admin/audit?action=book.uploaded&limit=1', undefined, auth)).data.entries[0];
+    expect(upload.detail.moves).toEqual(['A1 (D1) người quản lý: NV002 - Tên NV002 → NV003', 'A2 (D1) người sử dụng: NV002 → chưa giao']);
+    await jsonReq('PUT', '/admin/books/6711/1226', { values: file }, auth);
+    expect((await jsonReq('GET', '/admin/audit?action=book.uploaded&limit=1', undefined, auth)).data.entries[0].detail.moves).toBeUndefined();
+    // A new period is compared with the one before it.
+    const next = file.map(r => [...r]); next[1]![9] = 'NV002';
+    await jsonReq('PUT', '/admin/books/6711/0127', { values: next }, auth);
+    const history = async (who: Record<string, string>, code: string, p = '6711/1226') => jsonReq('GET', `/inventory/${p}/history?document=D1&code=${code}`, undefined, who);
+    const shown = (await history(boss.who, 'A1')).data.entries;
+    expect(shown.map((e: { action: string; period: string; by: string; changes: { before: string; after: string }[] }) =>
+      [e.action, e.period, e.by.split(' ')[0], e.changes.map(x => `${x.before}>${x.after}`).join()])).toEqual([
+      ['book.uploaded', '0127', 'admin', 'NV003>NV002'],
+      ['book.uploaded', '1226', 'admin', 'NV002 - Tên NV002>NV003'],
+      ['asset.transfer', '1226', 'QLN1', 'NV001>NV002 - Tên NV002'],
+      ['book.uploaded', '1226', 'admin', 'chưa giao>NV001,chưa giao>NV001'],
+    ]);
+    await jsonReq('POST', '/inventory/6711/1226/assets', { operation: 'update', version: await version(), document: 'D1', assetCode: 'A4',
+      assetName: 'Máy', departmentCode: 'BP', unit: 'Cái', quantity: 1, statusCode: '01', holder: 'NV003' }, auth);
+    expect((await history(auth, 'A4')).data.entries[0]).toMatchObject({ action: 'asset.update', changes: [{ role: 'người quản lý', after: 'NV003 - Tên NV003' }] });
+    // Only for assets the person can see.
+    expect((await history(b.who, 'A3')).status).toBe(200);
+    expect((await history(b.who, 'A1')).status).toBe(404);
+    expect((await history(boss.who, 'A1', '6731/1226')).status).toBe(403);
+
+    // A deleted person leaves the team without breaking the manager's access.
+    await jsonReq('DELETE', '/admin/users/' + a.id, undefined, auth);
+    expect(await names(lead.who)).toEqual(['NV002', 'QLN1']);
+  });
+
+  it('thêm, đổi tên, xóa chức danh và chặn xóa chức danh đang dùng', async () => {
+    const auth = { Authorization: 'Bearer ' + (await loginAs('admin', 'test-only-admin')).access_token };
+    const { id } = (await jsonReq('POST', '/admin/users', { identifier: 'NV900', name: 'Test', password: '1234' }, auth)).data.user;
+    const policy = async () => (await jsonReq('GET', '/admin/access', undefined, auth)).data;
+    const save = async (change: (p: any) => void) => { const p = await policy(); change(p); return jsonReq('POST', '/admin/access', p, auth); };
+    expect((await save(p => { p.groups.kho = ['view']; p.names.kho = 'Thủ kho'; })).status).toBe(200);
+    await assign(auth, id, 'kho');
+    expect((await save(p => { p.names.kho = 'Nhân viên'; })).data.error.code).toBe('invalid_titles');
+    expect((await save(p => { delete p.groups.staff; delete p.names.staff; })).data.error.code).toBe('invalid_titles');
+    expect((await save(p => { delete p.groups.kho; delete p.names.kho; })).data.error.code).toBe('title_in_use');
+    await assign(auth, id, 'staff');
+    // Removing built-in titles must not bring them back through the old-policy upgrade.
+    expect((await save(p => { for (const g of ['kho', 'director', 'it']) { delete p.groups[g]; delete p.names[g]; } })).status).toBe(200);
+    expect(Object.keys((await policy()).groups).sort()).toEqual(['lead', 'legacy', 'manager', 'specialist', 'staff']);
+    const gone = await jsonReq('POST', '/admin/access', { revision: (await policy()).revision, ids: [id], group: 'it', overrides: {} }, auth);
+    expect(gone.status).toBe(400);
+  });
+
   it('nâng cấp ma trận đã lưu trước khi có nhóm IT, không mở thêm quyền xem cho nhân viên', async () => {
-    const saved = { since: 1, users: {}, groups: { staff: ['view', 'count'], specialist: ['view'], manager: ['view'], legacy: ['view', 'update'] } };
+    const saved = { since: 1, users: {}, groups: { staff: ['view', 'count'], specialist: ['view'], manager: ['view', 'update'], legacy: ['view', 'update'] } };
     await store.savePolicy(0, saved, 'x', {});
     const { groups } = await accessPolicy(store);
-    expect(groups).toEqual({ ...saved.groups, specialist: ['view', 'view_all'], manager: ['view', 'view_all'], it: ['view', 'view_all', 'repair'] });
+    expect(groups).toEqual({ ...saved.groups, specialist: ['view', 'view_all'],
+      manager: ['view', 'update', 'view_all', 'transfer'], it: ['view', 'view_all', 'repair'], lead: ['view', 'transfer', 'count'],
+      director: expect.arrayContaining(['view_all', 'transfer', 'export']) });
     await store.savePolicy(1, { ...saved, groups: { ...groups, manager: ['view'] } }, 'x', {});
     expect((await accessPolicy(store)).groups.manager).toEqual(['view']);
   });
@@ -770,7 +894,7 @@ describe('Casla-Asset-Local backend API', () => {
     const old = ['D1', '1226', 'KV01', 'Kho cũ', 'TS-CU', 'Máy cũ', 'Cái', 9, '01 - Đang sử dụng', 'giữ nguyên'];
     await store.insertBook({ plant: '6711', period: '1226', etag: 'x', row_count: 1, updated_by: null, updated_at: 1,
       values: [['Chứng từ', '', '', '', 'Mã tài sản'], old] });
-    expect(await seed(store, admin.user.id, ['laptop.jpg', 'laptop-1.jpg'])).toMatchObject({ users: 112 });
+    expect(await seed(store, admin.user.id, ['laptop.jpg', 'laptop-1.jpg'])).toMatchObject({ users: 130 });
     const snapshot = async () => [await store.getBook('6711', '1226'), await store.listReportSummaries(), (await store.latestPolicy())?.id];
     const first = await snapshot();
     const book = (first[0] as InventoryBookRow).values;
@@ -783,6 +907,12 @@ describe('Casla-Asset-Local backend API', () => {
     const mine = (await jsonReq('GET', '/inventory/6711/1226/data?portal=1', undefined, staff)).data.values;
     expect(mine.length).toBeGreaterThan(1);
     expect(mine.length).toBeLessThan(40);
+    const plantsOf = async (identifier: string) => {
+      const who = { Authorization: 'Bearer ' + (await loginAs(identifier, '1234', 'web')).access_token };
+      return [...new Set((await jsonReq('GET', '/inventory/periods', undefined, who)).data.periods.map((p: { plant: string }) => p.plant))].sort();
+    };
+    expect(await plantsOf('QLCT01')).toEqual(['6711', '6712', '6713', '6721', '6722']);
+    expect(await plantsOf('QLN6711')).toEqual(['6711']);
     const master = (await store.getMasterData())!;
     await store.saveMasterData({ ...master, plants: [...master.plants, { ...master.plants[0]!, plant: '9999' }] }, admin.user.id, Date.now() + 9);
     await expect(seed(store, admin.user.id, [])).rejects.toThrow('9999');

@@ -3,37 +3,30 @@ import { useCallback, useEffect, useState } from 'react';
 import { Badge, ErrorNote } from '../components/ui';
 import {
   type AuditEntry,
-  type ReportSummary,
   type SyncHealth,
-  exportReportExcel,
   getSyncHealth,
   listAudit,
-  listReports,
 } from '../lib/api';
 import { WRITE_FAILURE_LABEL, describeError, formatAge, formatDateTime } from '../lib/messages';
 
 const STALE_MS = 24 * 60 * 60_000;
 const formatPeriod = (period: string) => `${period.slice(0, 2)}/20${period.slice(2)}`;
 
-export function SyncPage() {
+export function SyncPage({ view }: { view: 'devices' | 'failures' }) {
   const [health, setHealth] = useState<SyncHealth | null>(null);
   const [failures, setFailures] = useState<AuditEntry[]>([]);
-  const [reports, setReports] = useState<ReportSummary[]>([]);
-  const [exporting, setExporting] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [devices, audit, listed] = await Promise.all([
+      const [devices, audit] = await Promise.all([
         getSyncHealth(),
         listAudit({ action: 'inventory.write_failed', limit: 50 }),
-        listReports(),
       ]);
       setHealth(devices);
       setFailures(audit.entries);
-      setReports(listed.reports);
       setError(null);
     } catch (failure) {
       setError(describeError(failure));
@@ -46,19 +39,6 @@ export function SyncPage() {
     void load();
   }, [load]);
 
-  const doExport = async (report: ReportSummary) => {
-    const key = `${report.plant}-${report.period}`;
-    setExporting(key);
-    try {
-      await exportReportExcel(report.plant, report.period);
-      setError(null);
-    } catch (failure) {
-      setError(describeError(failure));
-    } finally {
-      setExporting(null);
-    }
-  };
-
   const devices = health?.devices ?? [];
   const now = health?.now ?? Date.now();
   const waiting = devices.reduce((sum, device) => sum + device.pending_rows, 0);
@@ -67,8 +47,8 @@ export function SyncPage() {
     <section className="stack">
       <div className="toolbar">
         <strong>
-          {health === null
-            ? 'Đồng bộ kiểm kê'
+          {health === null || view === 'failures'
+            ? ''
             : devices.length === 0
               ? 'Không máy nào còn dòng chờ đồng bộ'
               : `${waiting} dòng chưa gửi theo báo cáo của ${devices.length} phiên`}
@@ -80,56 +60,7 @@ export function SyncPage() {
       </div>
       <ErrorNote message={error} />
 
-      <h3>Biên bản trên Supabase</h3>
-      <p className="muted">
-        Mọi dòng kiểm kê được lưu trực tiếp trong Supabase. Khi cần in ký biên bản, bấm &ldquo;Xuất Excel&rdquo;.
-      </p>
-      <div className="table-wrap">
-        <table className="table">
-          <thead>
-            <tr>
-              <th>Plant · kỳ</th>
-              <th>Tổng dòng</th>
-              <th>Đang hiệu lực</th>
-              <th>Đánh dấu xoá</th>
-              <th>Ghi gần nhất</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {reports.map((report) => {
-              const key = `${report.plant}-${report.period}`;
-              return (
-                <tr key={key}>
-                  <td className="mono">
-                    {report.plant} · {formatPeriod(report.period)}
-                  </td>
-                  <td>{report.rows}</td>
-                  <td>
-                    <Badge tone="good">{report.active_rows}</Badge>
-                  </td>
-                  <td>{report.deleted_rows > 0 ? <Badge tone="warn">{report.deleted_rows}</Badge> : '0'}</td>
-                  <td className="nowrap">{report.last_received_at ? formatDateTime(report.last_received_at) : '—'}</td>
-                  <td>
-                    <button
-                      type="button"
-                      className="button button-small"
-                      onClick={() => void doExport(report)}
-                      disabled={exporting !== null}
-                    >
-                      {exporting === key ? 'Đang xuất…' : 'Xuất Excel'}
-                    </button>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-        {reports.length === 0 && <p className="empty">{loading ? 'Đang tải…' : health === null ? 'Chưa tải được.' : 'Chưa có biên bản nào.'}</p>}
-      </div>
-
-      <h3>Máy còn dòng chưa gửi</h3>
-      <div className="table-wrap">
+      {view === 'devices' && <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
@@ -167,10 +98,9 @@ export function SyncPage() {
           </tbody>
         </table>
         {devices.length === 0 && <p className="empty">{loading ? 'Đang tải…' : health === null ? 'Chưa tải được.' : 'Không có máy nào.'}</p>}
-      </div>
+      </div>}
 
-      <h3>Lô ghi lỗi gần đây</h3>
-      <div className="table-wrap">
+      {view === 'failures' && <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
@@ -202,7 +132,7 @@ export function SyncPage() {
           </tbody>
         </table>
         {failures.length === 0 && <p className="empty">{loading ? 'Đang tải…' : health === null ? 'Chưa tải được.' : 'Chưa có lô nào lỗi.'}</p>}
-      </div>
+      </div>}
     </section>
   );
 }

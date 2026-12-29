@@ -1,4 +1,5 @@
 import { AssetLabel } from '../components/PrintLabelsModal';
+import { HandoverHistory } from '../components/HandoverHistory';
 import { ArrowLeft, ImageIcon, Printer } from 'lucide-react';
 import { type AssetMediaItem, resolveMediaUrl } from '../lib/api';
 import { type AssetViewModel, STATE_META, formatNumber, formatPeriod } from '../lib/assets';
@@ -10,6 +11,7 @@ export function AssetDetailPage({
   onBack,
   rights,
   onPrintSingle,
+  onTransfer,
   onEdit,
   showPeriodMeta = false,
 }: {
@@ -18,6 +20,7 @@ export function AssetDetailPage({
   backLabel: string;
   onBack: () => void;
   onEdit?: (operation: 'update' | 'archive' | 'repair') => void;
+  onTransfer?: () => void;
   rights: string[];
   onPrintSingle?: (asset: AssetViewModel) => void;
   showPeriodMeta?: boolean;
@@ -61,6 +64,7 @@ export function AssetDetailPage({
         <div className="page-actions">
           {onEdit && <>
             {rights.includes('repair') && <button className="btn" onClick={() => onEdit('repair')}>Cập nhật sửa chữa</button>}
+            {onTransfer && <button className="btn" onClick={onTransfer}>Bàn giao</button>}
             {rights.includes('update') && <button className="btn" onClick={() => onEdit('update')}>Sửa tài sản</button>}
             {rights.includes('archive') && <button className="btn archive-action"  onClick={() => onEdit('archive')}>Đánh dấu xóa</button>}
           </>}
@@ -154,6 +158,10 @@ export function AssetDetailPage({
                 <dd>{asset.holder || <span className="facts-empty">Chưa giao</span>}</dd>
               </div>
               <div>
+                <dt>Người sử dụng</dt>
+                <dd>{asset.usedBy || <span className="facts-empty">Chưa ghi</span>}</dd>
+              </div>
+              <div>
                 <dt>Trạng thái SS</dt>
                 <dd>{asset.bookStatus || <span className="facts-empty">Ngoài sổ sách</span>}</dd>
               </div>
@@ -177,6 +185,8 @@ export function AssetDetailPage({
               </div>
             </dl>
           </section>
+
+          {!asset.outOfDocument && asset.plant && asset.period && <HandoverHistory asset={asset} />}
 
           <section className="surface" aria-labelledby="detail-timeline-title">
             <div className="surface-head">

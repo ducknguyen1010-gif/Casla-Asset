@@ -1,4 +1,4 @@
-import { ChevronRight, ImageIcon, PackageSearch, Printer, Search } from 'lucide-react';
+import { ArrowLeftRight, ChevronRight, ImageIcon, PackageSearch, Printer, Search } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { type AssetMediaMap, resolveMediaUrl } from '../lib/api';
 import { type AssetViewModel, type InventoryState, STATE_META, formatNumber, formatPeriod, plain } from '../lib/assets';
@@ -11,6 +11,9 @@ export interface AssetFilter {
   semantic?: string;
 }
 
+/** The person filter's value for assets nobody manages yet. */
+const UNASSIGNED = '-';
+
 const STATES: InventoryState[] = ['MATCHED', 'UNCOUNTED', 'DIFF', 'EXTRA'];
 
 export function AssetsPage({
@@ -20,6 +23,7 @@ export function AssetsPage({
   showScopeColumn = false,
   onSelectAsset,
   onPrintAssets,
+  onTransfer,
   labels,
   onCreate,
 }: {
@@ -30,6 +34,7 @@ export function AssetsPage({
   onSelectAsset: (asset: AssetViewModel) => void;
   labels: boolean;
   onCreate?: () => void;
+  onTransfer?: (assets: AssetViewModel[]) => void;
   onPrintAssets?: (assets: AssetViewModel[]) => void;
 }) {
   const [query, setQuery] = useState(initialFilter.q ?? '');
@@ -37,6 +42,7 @@ export function AssetsPage({
   const [dept, setDept] = useState(initialFilter.dept ?? '');
   const [doc, setDoc] = useState(initialFilter.doc ?? '');
   const [semantic, setSemantic] = useState(initialFilter.semantic ?? '');
+  const [person, setPerson] = useState('');
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
   useEffect(() => {
@@ -60,18 +66,24 @@ export function AssetsPage({
     [assets],
   );
 
+  const people = useMemo(
+    () => [...new Set(assets.flatMap((a) => [a.holder ?? '', a.usedBy ?? '']).filter(Boolean))].sort(),
+    [assets],
+  );
+
   const base = useMemo(() => {
     const q = plain(query.trim());
     return assets.filter((asset) => {
       if (dept && asset.departmentCode !== dept) return false;
       if (doc && asset.document !== doc) return false;
       if (semantic && asset.semanticStatus !== semantic) return false;
+      if (person === UNASSIGNED ? asset.holder || asset.outOfDocument : person && asset.holder !== person && asset.usedBy !== person) return false;
       if (!q) return true;
       return plain(
-        [asset.assetCode, asset.assetName, asset.document, asset.departmentCode, asset.departmentName, asset.latestTaker, asset.holder, asset.latestStatus].join(' '),
+        [asset.assetCode, asset.assetName, asset.document, asset.departmentCode, asset.departmentName, asset.latestTaker, asset.holder, asset.usedBy, asset.latestStatus].join(' '),
       ).includes(q);
     });
-  }, [assets, query, dept, doc, semantic]);
+  }, [assets, query, dept, doc, semantic, person]);
 
   const rows = state === 'ALL' ? base : base.filter((asset) => asset.inventoryState === state);
 
@@ -83,7 +95,7 @@ export function AssetsPage({
   }, [base]);
 
   const allSelected = rows.length > 0 && rows.every((r) => selected.has(r.key));
-  const filtered = Boolean(query || dept || doc || semantic || state !== 'ALL');
+  const filtered = Boolean(query || dept || doc || semantic || person || state !== 'ALL');
 
   function toggle(key: string) {
     setSelected((prev) => {
@@ -111,9 +123,13 @@ export function AssetsPage({
     setDept('');
     setDoc('');
     setSemantic('');
+    setPerson('');
   }
 
   const chosenAssets = rows.filter((a) => selected.has(a.key));
+  // Assets found outside the book have no row to write the new person to.
+  const movable = chosenAssets.filter((a) => !a.outOfDocument);
+  const selectable = Boolean(onPrintAssets || onTransfer);
 
   return (
     <section className="page">
@@ -164,7 +180,7 @@ export function AssetsPage({
               type="search"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Tìm mã TS, tên, chứng từ, bộ phận, người quản lý…"
+              placeholder="Tìm mã TS, tên, chứng từ, bộ phận, người quản lý, người sử dụng…"
             />
           </label>
           <select aria-label="Lọc theo bộ phận" value={dept} onChange={(event) => setDept(event.target.value)}>
@@ -183,6 +199,15 @@ export function AssetsPage({
               </option>
             ))}
           </select>
+          <select aria-label="Lọc theo người quản lý hoặc sử dụng" value={person} onChange={(event) => setPerson(event.target.value)}>
+            <option value="">Mọi người quản lý, sử dụng</option>
+            <option value={UNASSIGNED}>Chưa có người quản lý</option>
+            {people.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
+          </select>
           {semantic ? (
             <button type="button" className="chip" aria-pressed="true" onClick={() => setSemantic('')}>
               Trạng thái: {semantic} ×
@@ -190,14 +215,18 @@ export function AssetsPage({
           ) : null}
         </div>
 
-        {onPrintAssets && chosenAssets.length > 0 && !labels ? (
+        {selectable && chosenAssets.length > 0 && !labels ? (
           <div className="bulk-bar" role="region" aria-label="Thao tác hàng loạt">
             <span>Đã chọn {chosenAssets.length} tài sản</span>
             <span className="spacer" />
-            <button type="button" className="btn btn-sm" onClick={() => onPrintAssets(chosenAssets)}>
+            {onTransfer && <button type="button" className="btn btn-sm" disabled={!movable.length} onClick={() => onTransfer(movable)}>
+              <ArrowLeftRight size={15} aria-hidden="true" />
+              Giao, bàn giao ({movable.length})
+            </button>}
+            {onPrintAssets && <button type="button" className="btn btn-sm" onClick={() => onPrintAssets(chosenAssets)}>
               <Printer size={15} aria-hidden="true" />
               In tem tài sản
-            </button>
+            </button>}
             <button type="button" className="btn btn-sm" onClick={() => setSelected(new Set())}>
               Bỏ chọn
             </button>
@@ -222,7 +251,7 @@ export function AssetsPage({
               <table>
                 <thead>
                   <tr>
-                    <th hidden={!onPrintAssets} className="check-col">
+                    <th hidden={!selectable} className="check-col">
                       <input type="checkbox" checked={allSelected} onChange={toggleAll} aria-label="Chọn tất cả" />
                     </th>
                     <th>Tài sản</th>
@@ -243,7 +272,7 @@ export function AssetsPage({
                       className={`row-link${selected.has(asset.key) ? ' is-selected' : ''}`}
                       onClick={() => onSelectAsset(asset)}
                     >
-                      <td hidden={!onPrintAssets} className="check-col" onClick={(event) => event.stopPropagation()}>
+                      <td hidden={!selectable} className="check-col" onClick={(event) => event.stopPropagation()}>
                         <input
                           type="checkbox"
                           className="above-link"
@@ -273,6 +302,7 @@ export function AssetsPage({
                               {asset.unit ? <span className="cell-sub">{asset.unit}</span> : null}
                             </span>
                             {asset.holder ? <span className="cell-sub">Quản lý: {asset.holder}</span> : null}
+                            {asset.usedBy ? <span className="cell-sub">Sử dụng: {asset.usedBy}</span> : null}
                           </div>
                         </div>
                       </td>
@@ -342,6 +372,7 @@ export function AssetsPage({
                         ) : null}
                         {asset.departmentName ? <span>{asset.departmentName}</span> : null}
                         {asset.latestStatus ? <span>{asset.latestStatus}</span> : null}
+                        {asset.usedBy ? <span>Sử dụng: {asset.usedBy}</span> : null}
                         <span className="num">
                           KK {asset.scanCount ? formatNumber(asset.countedQuantity) : '—'} / SS {formatNumber(asset.bookQuantity)}
                         </span>

@@ -218,7 +218,6 @@ export function ImportPage({ onImported }: { onImported: () => void }) {
   return (
     <section className="stack">
       <div className="panel stack">
-        <h2>Import người dùng từ file</h2>
         <p className="muted">
           Nhận file .csv hoặc .xlsx có dòng đầu là tiêu đề cột: <code>identifier</code>, <code>name</code>,{' '}
           <code>Company Code</code> (mã công ty trong Master Data mà người đó được kiểm kê, ví dụ 6710; <code>*</code> hoặc

@@ -26,11 +26,11 @@ Dùng MemoryStore hoặc sổ kiểm thử riêng cho các thao tác ghi. Tạo 
 
 ## Khôi phục DataKK và tài sản
 
-Trên sổ thử có hai dòng, đánh dấu xóa một tài sản ở Portal rồi đánh dấu cả sổ ở Admin. Kiểm tra danh sách đang dùng và bộ lọc kỳ trên Portal. Tab **Đã đánh dấu xóa** phải có hai mục, chỉ cho phép khôi phục sổ trước. Sau khi khôi phục sổ, chỉ dòng còn hiệu lực xuất hiện. Khôi phục tiếp tài sản, kiểm tra đủ hai dòng và các cột bổ sung. Đối chiếu người thực hiện, phiên bản và thời gian trong Nhật ký. Kiểm thử nhập lại file, yêu cầu trùng, quyền người dùng thường và lỗi ghi nhật ký bằng MemoryStore.
+Trên sổ thử có hai dòng, đánh dấu xóa một tài sản ở Portal rồi đánh dấu cả sổ ở Admin. Kiểm tra danh sách đang dùng và bộ lọc kỳ trên Portal. Mục **Đã đánh dấu xóa** phải có hai mục, chỉ cho phép khôi phục sổ trước. Sau khi khôi phục sổ, chỉ dòng còn hiệu lực xuất hiện. Khôi phục tiếp tài sản, kiểm tra đủ hai dòng và các cột bổ sung. Đối chiếu người thực hiện, phiên bản và thời gian trong Nhật ký. Kiểm thử nhập lại file, yêu cầu trùng, quyền người dùng thường và lỗi ghi nhật ký bằng MemoryStore.
 
 ## Phạm vi xem và sửa chữa
 
-Dùng dữ liệu mock. Đăng nhập Portal lần lượt bằng `NV671101`, `HCNS6711`, `IT6711` và quản trị viên. Nhân viên chỉ thấy tài sản đứng tên mình ở danh sách, tổng quan, lịch sử và số đếm từng kỳ. HCNS và IT chỉ thấy nhà máy 6711. Bằng IT, đổi một thiết bị sang sửa chữa, đang sử dụng rồi hủy phế, xác nhận lần đổi tiếp theo bị từ chối và nhật ký có đủ ba dòng `asset.repair`. Bằng HCNS, đổi người quản lý rồi kiểm tra tài khoản cũ và mới. Trên app, một thiết bị từng tải cả sổ phải nhận bản đã lọc ở lần đồng bộ sau.
+Dùng dữ liệu mock. Đăng nhập Portal lần lượt bằng `NV671101`, `HCNS6711`, `IT6711` và quản trị viên. Nhân viên chỉ thấy tài sản đứng tên mình ở danh sách, tổng quan, lịch sử và số đếm từng kỳ. HCNS và IT chỉ thấy nhà máy 6711. Bằng IT, đổi một thiết bị sang sửa chữa, đang sử dụng rồi hủy phế, xác nhận lần đổi tiếp theo bị từ chối và nhật ký có đủ ba dòng `asset.repair`. Bằng HCNS, đổi người quản lý rồi kiểm tra tài khoản cũ và mới. `QLN6711` chỉ thấy tài sản của bốn nhân viên trong nhóm, `QLCT01` thấy năm nhà máy của hai công ty. Bằng `QLN6711`, bàn giao hai tài sản cho người trong nhóm, kiểm tra người nhận thấy thêm và nhật ký có `asset.transfer`. Trên app, một thiết bị từng tải cả sổ phải nhận bản đã lọc ở lần đồng bộ sau.
 
 ## Quét tem bằng camera Android Emulator
 

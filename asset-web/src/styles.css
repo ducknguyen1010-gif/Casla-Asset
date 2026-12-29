@@ -3929,3 +3929,5 @@ button.asset-card[aria-pressed="true"] { background: var(--accent-soft); }
   .asset-fields { grid-template-columns: minmax(0, 1fr); }
 }
 
+
+.transfer-list { display: grid; gap: 6px; margin: 8px 0 0; padding-left: 18px; }

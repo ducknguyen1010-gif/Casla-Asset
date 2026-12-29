@@ -53,7 +53,6 @@ export function ArchivesPage() {
   return (
     <section className="stack">
       <div>
-        <h2>Đã đánh dấu xóa</h2>
         <p className="muted">Khôi phục sổ DataKK trước. Tài sản đã đánh dấu xóa riêng vẫn ẩn cho đến khi được khôi phục.</p>
       </div>
       <div className="toolbar">

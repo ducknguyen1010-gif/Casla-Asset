@@ -5,6 +5,7 @@ export type InventoryState = 'MATCHED' | 'UNCOUNTED' | 'DIFF' | 'EXTRA';
 
 export interface BookAsset {
   holder?: string;
+  usedBy?: string;
   statusAt?: string;
   inServiceDate?: string;
   document: string;
@@ -52,6 +53,7 @@ export interface CountRecord {
 
 export interface AssetViewModel {
   holder?: string;
+  usedBy?: string;
   statusAt?: string;
   inServiceDate?: string;
   key: string;
@@ -214,6 +216,7 @@ export function parseBookSheet(values: unknown[][]): BookAsset[] {
   if (values.length <= 1) return [];
   const column = (title: string) => (values[0] ?? []).findIndex((header, i) => i > 8 && plain(cellText(header)).replace(/^ma nguoi/, 'nguoi') === title);
   const holderIndex = column('nguoi quan ly');
+  const userIndex = column('nguoi su dung');
   const statusAtIndex = column('ngay cap nhat trang thai');
   const dateIndex = (values[0] ?? []).findIndex(header => ['ngay dua vao su dung', 'ngay dua vao sd'].includes(plain(cellText(header))));
   const out: BookAsset[] = [];
@@ -232,6 +235,7 @@ export function parseBookSheet(values: unknown[][]): BookAsset[] {
       assetName: cellText(row[5]),
       inServiceDate: cellText(row[dateIndex]),
       holder: cellText(row[holderIndex]),
+      usedBy: cellText(row[userIndex]),
       statusAt: cellText(row[statusAtIndex]),
       unit: cellText(row[6]),
       bookQuantity: cellNumber(row[7]),
@@ -308,6 +312,7 @@ export function mergeAssets(bookRows: BookAsset[], countRows: CountRecord[]): As
       assetName: row.assetName,
       inServiceDate: row.inServiceDate,
       holder: row.holder,
+      usedBy: row.usedBy,
       statusAt: row.statusAt,
       departmentCode: row.departmentCode,
       departmentName: row.departmentName,

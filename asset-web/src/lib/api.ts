@@ -250,8 +250,42 @@ export function changeAsset(plant: string, period: string, body: {
   quantity?: number;
   statusCode?: string;
   holder?: string;
+  usedBy?: string;
 }) {
   return request('POST', `/inventory/${encodeURIComponent(plant)}/${encodeURIComponent(period)}/assets`, body);
+}
+
+export interface Person {
+  identifier: string;
+  name: string;
+}
+
+export async function getPeople(): Promise<Person[]> {
+  return (await request<{ people: Person[] }>('GET', '/inventory/people')).people;
+}
+
+export interface Handover {
+  id: number;
+  action: string;
+  at: number;
+  by: string;
+  period: string;
+  changes: { document: string; role: string; before: string; after: string }[];
+}
+
+export async function getHandovers(plant: string, period: string, document: string, code: string): Promise<Handover[]> {
+  const query = new URLSearchParams({ document, code });
+  return (await request<{ entries: Handover[] }>('GET',
+    `/inventory/${encodeURIComponent(plant)}/${encodeURIComponent(period)}/history?${query}`)).entries;
+}
+
+export function transferAssets(plant: string, period: string, body: {
+  version: number;
+  assets: { document: string; assetCode: string }[];
+  holder?: string;
+  usedBy?: string;
+}) {
+  return request('POST', `/inventory/${encodeURIComponent(plant)}/${encodeURIComponent(period)}/transfer`, body);
 }
 
 export async function getReportRecords(plant: string, period: string): Promise<unknown[][]> {

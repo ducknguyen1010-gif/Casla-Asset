@@ -1,5 +1,8 @@
+import { AssignAssetsDialog } from './AssignAssets';
 import { AccessDialog } from './AccessDialog';
-import { titles } from '../lib/api';
+import { PeoplePicker, PlantPicker } from '../components/ScopePicker';
+import { type Group, type MasterPlant, getAccess, getMasterData, saveAccess, titleIds, titleScopes } from '../lib/api';
+import { RowMenu } from '../components/RowMenu';
 import { CompanyScope } from '../components/CompanyScope';
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -37,13 +40,14 @@ const FETCH_ALL_PAGE = 200;
 type Dialog =
   | { kind: 'access'; users: User[] }
   | { kind: 'create' }
+  | { kind: 'assign'; user: User }
   | { kind: 'edit'; user: User }
   | { kind: 'reset'; user: User }
   | { kind: 'sessions'; user: User }
   | { kind: 'disable'; user: User }
   | { kind: 'delete'; user: User }
   | { kind: 'bulk'; action: BulkAction; users: User[] }
-  | { kind: 'secret'; title: string; identifier: string; password: string };
+  | { kind: 'secret'; title: string; identifier: string; password: string; warning?: string };
 
 export function UsersPage({ currentUser }: { currentUser: User }) {
   const [search, setSearch] = useState('');
@@ -55,6 +59,7 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  const titleNames = useTitles();
   const [reloadKey, setReloadKey] = useState(0);
 
   // Kept across pages and filters, so a selection can be built up from several searches.
@@ -197,7 +202,6 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
           <option value="deleted">Đã xoá</option>
         </select>
         <span className="toolbar-spacer" />
-        <button className="button" onClick={() => setDialog({ kind: 'access', users: [] })}>Ma trận chức danh</button>
         <button type="button" className="button button-primary" onClick={() => setDialog({ kind: 'create' })}>
           Thêm người dùng
         </button>
@@ -305,12 +309,14 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
                   {user.access && !user.deleted && <div><button className="button button-small"
                     aria-label={'Phân quyền ' + user.identifier}
                     onClick={() => setDialog({ kind: 'access', users: [user] })}>
-                    {titles[user.access.group]}{Object.keys(user.access.overrides).length > 0 && ' · riêng'}
+                    {titleNames[user.access.group] ?? user.access.group}{Object.keys(user.access.overrides).length > 0 && ' · riêng'}
                   </button></div>}
                 </td>
                 <td className="mono" title={user.company_code === ALL_COMPANIES ? 'Mọi công ty' : undefined}>
                   {user.company_code === ALL_COMPANIES ? 'Tất cả công ty' : user.company_code}
                   {user.access?.plants && <div className="muted">{user.access.plants.map(p => p.split(':')[1]).join(', ') || 'Không có nhà máy'}</div>}
+                  {Boolean(user.access?.people?.length) && !user.access!.rights?.includes('view_all') &&
+                    <div className="muted">{user.access!.people!.length} nhân viên</div>}
                 </td>
                 <td className="nowrap"><Badge tone={user.role === 'admin' ? 'accent' : 'neutral'}>{ROLE_LABEL[user.role]}</Badge></td>
                 <td>
@@ -324,6 +330,10 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
                       <button type="button" className="button button-small" onClick={() => setDialog({ kind: 'edit', user })}>
                         Sửa tài khoản
                       </button>
+                      {!user.disabled && <button type="button" className="button button-small" onClick={() => setDialog({ kind: 'assign', user })}>
+                        Giao tài sản
+                      </button>}
+                      <RowMenu label={`Thao tác khác với ${user.identifier}`}>
                       <button type="button" className="button button-small" onClick={() => setDialog({ kind: 'reset', user })}>
                         Đặt lại mật khẩu
                       </button>
@@ -359,6 +369,7 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
                       >
                         Xoá
                       </button>
+                      </RowMenu>
                     </>
                   )}
                 </td>
@@ -392,12 +403,13 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
 
       {dialog?.kind === 'access' && <AccessDialog users={dialog.users} onClose={closeDialog}
         onSaved={() => { setSelected(new Map()); closeDialog(); reload(); }} />}
+      {dialog?.kind === 'assign' && <AssignAssetsDialog user={dialog.user} onClose={closeDialog} />}
       {dialog?.kind === 'create' && (
         <CreateUserDialog
           onClose={closeDialog}
-          onCreated={(identifier, password) => {
+          onCreated={(identifier, password, warning) => {
             reload();
-            setDialog({ kind: 'secret', title: 'Đã tạo người dùng', identifier, password });
+            setDialog({ kind: 'secret', title: 'Đã tạo người dùng', identifier, password, warning });
           }}
         />
       )}
@@ -484,6 +496,7 @@ export function UsersPage({ currentUser }: { currentUser: User }) {
       {dialog?.kind === 'secret' && (
         <Modal title={dialog.title} onClose={closeDialog}>
           <div className="modal-body">
+            <ErrorNote message={dialog.warning ?? null} />
             <SecretPanel identifier={dialog.identifier} password={dialog.password} />
           </div>
           <footer className="modal-footer">
@@ -527,11 +540,65 @@ function RoleChoice({ role, onChange }: { role: Role; onChange: (role: Role) => 
   );
 }
 
-function CreateUserDialog(props: { onClose: () => void; onCreated: (identifier: string, password: string) => void }) {
+function useTitles() {
+  const [names, setNames] = useState<Record<Group, string>>({});
+  // On failure the ids are shown; the access dialog reports the error.
+  useEffect(() => { void getAccess().then(data => setNames(data.names)).catch(() => {}); }, []);
+  return names;
+}
+
+/** Title and scope, shared by the create and edit dialogs. */
+function useAccessFields(role: Role, user?: User) {
+  const [group, setGroup] = useState<Group>(user?.access?.group ?? 'staff');
+  const [companyCode, setCompanyCode] = useState(user?.company_code ?? '');
+  const [master, setMaster] = useState<MasterPlant[]>([]);
+  // null: every plant of the company, also those added later.
+  const [plants, setPlants] = useState<string[] | null>(user?.access?.plants ?? null);
+  const [people, setPeople] = useState<string[]>(user?.access?.people ?? []);
+  const [error, setError] = useState<string | null>(null);
+  const names = useTitles();
+  useEffect(() => { void getMasterData().then(data => setMaster(data.plants ?? [])).catch(e => setError(describeError(e))); }, []);
+
+  const titled = role === 'user';
+  const director = titled && group === 'director';
+  const company = director ? ALL_COMPANIES : companyCode.trim().toUpperCase();
+  const byPlant = titled && group !== 'staff' && group !== 'lead' && group !== 'legacy';
+  const choices = master.filter(p => company === ALL_COMPANIES || p.company_code === company);
+  const ids = choices.map(p => p.company_code + ':' + p.plant);
+  const whole = plants === null && user?.access?.group === group && user.company_code === company;
+
+  function pick(change: () => void) {
+    change();
+    setPlants(null);
+    setPeople([]);
+  }
+
+  return {
+    group, names, company, people, plants: byPlant && !whole ? plants ?? [] : plants,
+    problem: () => byPlant && !whole && !plants?.length ? director ? 'Chọn ít nhất một công ty phụ trách.' : 'Chọn ít nhất một nhà máy phụ trách.'
+      : titled && group === 'lead' && !people.length ? 'Chọn ít nhất một nhân viên phụ trách.' : null,
+    fields: <>
+      <ErrorNote message={error} />
+      {titled ? <fieldset className="choice role-choice">
+        <legend>Chức danh</legend>
+        {group === 'legacy' && <div className="note note-warn">Tài khoản cũ, chưa gán chức danh. Chọn một chức danh để áp dụng đúng quyền.</div>}
+        {titleIds(names).filter(key => key !== 'legacy').map(key => <label key={key}>
+          <input type="radio" name="group" value={key} checked={group === key} onChange={() => pick(() => setGroup(key))} />
+          <span><strong>{names[key]}</strong><br />{titleScopes[key] ?? 'Phụ trách các nhà máy được chọn.'}</span>
+        </label>)}
+      </fieldset> : <div className="note">Quản trị có toàn quyền nên không gán chức danh. Muốn giới hạn quyền, chọn vai trò <strong>Người dùng</strong>.</div>}
+      {!director && <CompanyScope value={companyCode} onChange={code => pick(() => setCompanyCode(code))} />}
+      {byPlant && company && <PlantPicker plants={choices} value={whole ? ids : plants ?? []} onChange={setPlants} />}
+      {titled && group === 'lead' && company && <PeoplePicker company={company} self={user?.id} value={people} onChange={setPeople} />}
+    </>,
+  };
+}
+
+function CreateUserDialog(props: { onClose: () => void; onCreated: (identifier: string, password: string, warning?: string) => void }) {
   const [identifier, setIdentifier] = useState('');
   const [name, setName] = useState('');
   const [role, setRole] = useState<Role>('user');
-  const [companyCode, setCompanyCode] = useState('');
+  const access = useAccessFields(role);
   const [choice, setChoice] = useState<PasswordChoiceValue>({ mode: 'generate', manual: '' });
   const [mustChange, setMustChange] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -541,6 +608,8 @@ function CreateUserDialog(props: { onClose: () => void; onCreated: (identifier: 
     event.preventDefault();
     const resolved = resolvePassword(choice);
     if ('error' in resolved) return setError(resolved.error);
+    const problem = access.problem();
+    if (problem) return setError(problem);
     setBusy(true);
     setError(null);
     try {
@@ -548,11 +617,20 @@ function CreateUserDialog(props: { onClose: () => void; onCreated: (identifier: 
         identifier: identifier.trim(),
         name: name.trim(),
         role,
-        companyCode: companyCode.trim().toUpperCase(),
+        companyCode: access.company,
         password: resolved.password,
         mustChangePassword: mustChange,
       });
-      props.onCreated(user.identifier, resolved.password);
+      let warning: string | undefined;
+      if (role === 'user' && access.group && access.group !== 'staff') {
+        try {
+          const { revision } = await getAccess();
+          await saveAccess({ revision, ids: [user.id], group: access.group, overrides: {}, plants: access.plants, people: access.people });
+        } catch (failure) {
+          warning = `Tài khoản đã tạo nhưng chưa gán được chức danh ${access.names[access.group] ?? access.group}, hiện là ${access.names.staff ?? 'Nhân viên'}. Bấm chức danh dưới họ tên để gán lại. ${describeError(failure)}`;
+        }
+      }
+      props.onCreated(user.identifier, resolved.password, warning);
     } catch (failure) {
       setError(describeError(failure));
       setBusy(false);
@@ -560,9 +638,10 @@ function CreateUserDialog(props: { onClose: () => void; onCreated: (identifier: 
   }
 
   return (
-    <Modal title="Thêm người dùng" onClose={props.onClose} busy={busy}>
+    <Modal title="Thêm người dùng" onClose={props.onClose} busy={busy} wide>
       <form onSubmit={submit}>
         <div className="modal-body stack">
+          <div className="form-pair">
           <Field label="Mã định danh" hint="Mã nhân viên hoặc số điện thoại. 3-64 ký tự: chữ không dấu, số và . _ @ + -">
             <input
               className="input"
@@ -576,8 +655,9 @@ function CreateUserDialog(props: { onClose: () => void; onCreated: (identifier: 
           <Field label="Họ tên">
             <input className="input" value={name} onChange={(event) => setName(event.target.value)} maxLength={100} required />
           </Field>
+          </div>
           <RoleChoice role={role} onChange={setRole} />
-          <CompanyScope value={companyCode} onChange={setCompanyCode} />
+          {access.fields}
           <PasswordChoice value={choice} onChange={setChoice} />
           <label className="check">
             <input type="checkbox" checked={mustChange} onChange={(event) => setMustChange(event.target.checked)} />
@@ -603,32 +683,44 @@ function EditUserDialog(props: { user: User; onClose: () => void; onSaved: () =>
   const [identifier, setIdentifier] = useState(user.identifier);
   const [name, setName] = useState(user.name);
   const [role, setRole] = useState<Role>(user.role);
-  const [companyCode, setCompanyCode] = useState(user.company_code);
+  const access = useAccessFields(role, user);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    const problem = access.problem();
+    if (problem) return setError(problem);
     setBusy(true);
     setError(null);
+    let saved = false;
     try {
       await updateUser(user.id, {
         identifier: identifier.trim(),
         name: name.trim(),
         role,
-        company_code: companyCode.trim().toUpperCase(),
+        company_code: access.company,
       });
+      saved = true;
+      const before = user.access;
+      const { group, plants, people } = access;
+      if (role === 'user' && group && user.revision !== undefined && (group !== before?.group ||
+        JSON.stringify([plants, people]) !== JSON.stringify([before.plants, before.people ?? []]))) {
+        await saveAccess({ revision: user.revision, ids: [user.id], group, plants, people,
+          overrides: group === before?.group ? before.overrides : {} });
+      }
       props.onSaved();
     } catch (failure) {
-      setError(describeError(failure));
+      setError((saved ? 'Đã lưu thông tin tài khoản nhưng chưa lưu được chức danh, phạm vi. ' : '') + describeError(failure));
       setBusy(false);
     }
   }
 
   return (
-    <Modal title="Sửa người dùng và phân quyền" onClose={props.onClose} busy={busy}>
+    <Modal title="Sửa người dùng và phân quyền" onClose={props.onClose} busy={busy} wide>
       <form onSubmit={submit}>
         <div className="modal-body stack">
+          <div className="form-pair">
           <Field label="Mã định danh" hint="Đổi mã định danh không ảnh hưởng tới mật khẩu.">
             <input
               className="input"
@@ -642,8 +734,11 @@ function EditUserDialog(props: { user: User; onClose: () => void; onSaved: () =>
           <Field label="Họ tên">
             <input className="input" value={name} onChange={(event) => setName(event.target.value)} maxLength={100} required />
           </Field>
+          </div>
           <RoleChoice role={role} onChange={setRole} />
-          <CompanyScope value={companyCode} onChange={setCompanyCode} />
+          {access.fields}
+          {role === 'user' && Object.keys(user.access?.overrides ?? {}).length > 0 && access.group !== user.access?.group &&
+            <div className="note note-warn">Đổi chức danh sẽ bỏ các quyền riêng đã đặt cho người này.</div>}
           <ErrorNote message={error} />
         </div>
         <footer className="modal-footer">

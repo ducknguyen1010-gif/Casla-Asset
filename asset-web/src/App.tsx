@@ -2,6 +2,7 @@ import { AssetEditor, type AssetEdit } from './components/AssetEditor';
 import { ReportsPage } from './pages/ReportsPage';
 import { ArrowLeft, CalendarRange, CircleAlert, PackageSearch } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { TransferDialog } from './components/TransferDialog';
 import { ExportReportModal } from './components/ExportReportModal';
 import { Layout, type Route, type ViewMode } from './components/Layout';
 import { LoginView } from './components/LoginView';
@@ -72,6 +73,7 @@ export default function App() {
   const [rights, setRights] = useState<string[]>([]);
   const canPrint = rights.includes('print');
   const canExport = rights.includes('export');
+  const canTransfer = rights.includes('transfer');
   const [companies, setCompanies] = useState<CompanyGroup[]>([]);
   const [periods, setPeriods] = useState<PeriodSummary[]>([]);
 
@@ -89,6 +91,7 @@ export default function App() {
   const [assetFilter, setAssetFilter] = useState<AssetFilter>({});
   const [selectedAssetKey, setSelectedAssetKey] = useState<string | null>(null);
   const [edit, setEdit] = useState<AssetEdit | null>(null);
+  const [transfer, setTransfer] = useState<AssetViewModel[]>([]);
   const [versions, setVersions] = useState<Record<string, number>>({});
   const [printAssets, setPrintAssets] = useState<AssetViewModel[]>([]);
   const [exportState, setExportState] = useState<{
@@ -137,6 +140,7 @@ export default function App() {
       setRights(rights);
       setPrintAssets([]);
       setEdit(null);
+      setTransfer([]);
       setExportState(prev => ({ ...prev, open: false }));
       void getAssetMedia().then(rows => { if (seq === periodSeq.current) setMedia(rows); }).catch(() => {});
       if (!rights.includes('print')) setRoute(prev => prev === 'labels' ? 'assets' : prev);
@@ -178,6 +182,7 @@ export default function App() {
       setMedia({});
       setPrintAssets([]);
       setEdit(null);
+      setTransfer([]);
       setExportState(prev => ({ ...prev, open: false }));
     }
   }, [phase.kind, loadPeriods]);
@@ -469,6 +474,7 @@ export default function App() {
               onBack={() => setRoute(previousRoute)}
               rights={rights}
               onEdit={!selectedAsset.outOfDocument ? operation => setEdit({ operation, asset: selectedAsset }) : undefined}
+              onTransfer={canTransfer && !selectedAsset.outOfDocument ? () => setTransfer([selectedAsset]) : undefined}
               onPrintSingle={canPrint ? asset => void print([asset]) : undefined}
               showPeriodMeta={isMultiScope}
             />
@@ -506,7 +512,7 @@ export default function App() {
                   <span className="empty-icon">
                     <CalendarRange size={20} aria-hidden="true" />
                   </span>
-                  <strong>{rights.includes('view_all') ? 'Chưa có kỳ kiểm kê nào' : 'Bạn chưa đứng tên tài sản nào'}</strong>
+                  <strong>{rights.includes('view_all') ? 'Chưa có kỳ kiểm kê nào' : 'Chưa có tài sản nào đứng tên bạn hoặc nhân viên bạn phụ trách'}</strong>
                   <p>{rights.includes('view_all')
                     ? 'Hãy tải dữ liệu danh mục và dữ liệu kiểm kê trên trang quản trị để xem danh sách tài sản.'
                     : 'Liên hệ bộ phận quản lý tài sản của nhà máy nếu bạn đang giữ thiết bị mà chưa được ghi tên.'}</p>
@@ -553,6 +559,7 @@ export default function App() {
             showScopeColumn={isMultiScope}
             onSelectAsset={(asset) => openAssetDetail(asset, route)}
             onPrintAssets={canPrint ? items => void print(items) : undefined}
+            onTransfer={canTransfer ? setTransfer : undefined}
           />
         ) : route === 'records' ? (
           <RecordsPage records={countRows} showScopeColumn={isMultiScope} />
@@ -571,6 +578,10 @@ export default function App() {
             if (edit.operation === 'create' || edit.operation === 'archive') openAssets();
             void loadPeriods();
           }} />
+      )}
+      {canTransfer && transfer.length > 0 && (
+        <TransferDialog assets={transfer} versions={versions} onClose={() => setTransfer([])}
+          onSaved={() => { setTransfer([]); void loadPeriods(); }} />
       )}
       {canPrint && <PrintLabelsModal onPrint={() => void print(printAssets, 'print', false)} assets={printAssets} onClose={() => setPrintAssets([])} />}
       {canExport && exportState.open ? (

@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { requireAdmin } from '../auth/middleware';
-import { bookConflict, bookKey, bookUploadSchema, carryHolders, commitBookChange, isArchived, markArchived, unmark, validateBookValues } from '../inventory/books';
+import { bookConflict, bookKey, bookUploadSchema, carryPeople, personMoves, commitBookChange, isArchived, markArchived, unmark, validateBookValues } from '../inventory/books';
 import { buildReportWorkbook } from '../inventory/export-excel';
 import { cellText, PERIOD_PATTERN, PLANT_PATTERN, periodFileNames } from '../inventory/files';
 import { ApiError, readJson, readQuery } from '../lib/http';
@@ -24,8 +24,8 @@ import { accessPolicy, accessFor, saveAccess } from '../lib/access';
 const admin = new Hono<AppEnv>();
 admin.use('*', requireAdmin);
 admin.get('/access', async c => {
-  const { groups, revision } = await accessPolicy(c.get('db'));
-  return c.json({ groups, revision }, 200, { 'Cache-Control': 'no-store' });
+  const { groups, names, revision } = await accessPolicy(c.get('db'));
+  return c.json({ groups, names, revision }, 200, { 'Cache-Control': 'no-store' });
 });
 admin.post('/access', saveAccess);
 
@@ -451,19 +451,23 @@ admin.put('/books/:plant/:period', async (c) => {
         incoming.set(key, copies - 1);
       }
     }
-    carryHolders(values, book.values);
+    carryPeople(values, book.values);
     if (values.length > 20_000) throw new ApiError(409, 'book_full', 'Sổ vượt giới hạn dòng kể cả tài sản đã đánh dấu xóa.');
-    const { rowCount, etag } = await commitBookChange(db, book, values, actor, now, audit);
+    const moves = personMoves(values, book.values);
+    const { rowCount, etag } = await commitBookChange(db, book, values, actor, now,
+      { ...audit, ...(moves.length && { detail: { moves } }) });
     return c.json({ ok: true, plant, period, row_count: rowCount, etag });
   }
   const order = (p: string) => p.slice(2) + p.slice(0, 2);
   const earlier = (await db.listBooks()).filter(b => b.plant === plant && !b.archived && order(b.period) < order(period))
     .sort((a, b) => order(b.period).localeCompare(order(a.period)))[0];
-  if (earlier) carryHolders(values, (await db.getBook(plant, earlier.period))?.values);
+  const source = earlier && (await db.getBook(plant, earlier.period))?.values;
+  carryPeople(values, source);
+  const moves = personMoves(values, source);
   const { rowCount, etag } = validateBookValues(values);
   const created = await db.insertBook({ plant, period, etag, values, row_count: rowCount, updated_by: actor, updated_at: now });
   if (!created) throw bookConflict();
-  await db.writeAudit({ ...audit, actorUserId: actor, detail: { plant, period, row_count: rowCount, version: now }, now });
+  await db.writeAudit({ ...audit, actorUserId: actor, detail: { plant, period, ...(moves.length && { moves }), row_count: rowCount, version: now }, now });
   return c.json({ ok: true, plant, period, row_count: rowCount, etag });
 });
 
@@ -559,16 +563,26 @@ admin.get('/audit/:id/transactions', async (c) => {
   return c.json(trace);
 });
 
+const MOVES_SHOWN = 20;
+
 admin.get('/audit', async (c) => {
   const query = readQuery(c, auditQuerySchema);
-  return c.json(
-    await c.get('db').listAudit({
-      action: query.action,
-      search: query.search || undefined,
-      before: query.before,
-      limit: query.limit,
-    }),
-  );
+  const { entries, next_before } = await c.get('db').listAudit({
+    action: query.action,
+    search: query.search || undefined,
+    before: query.before,
+    limit: query.limit,
+  });
+  // An import can change thousands of people. The searched ones come first; an asset's page has its full history.
+  const term = query.search?.toLowerCase();
+  for (const entry of entries) {
+    const moves = entry.detail?.moves;
+    if (!Array.isArray(moves) || moves.length <= MOVES_SHOWN) continue;
+    const hit = (text: unknown) => Boolean(term) && String(text).toLowerCase().includes(term!);
+    entry.detail = { ...entry.detail, moves_total: moves.length,
+      moves: [...moves.filter(hit), ...moves.filter(text => !hit(text))].slice(0, MOVES_SHOWN) };
+  }
+  return c.json({ entries, next_before });
 });
 
 // --- Sub-routers -----------------------------------------------------------------------

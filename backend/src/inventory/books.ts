@@ -30,17 +30,21 @@ export function bookKey(row: SheetCell[]) {
 
 // Optional columns found by title among cells 10 to 30, so the nine fixed columns never move.
 export const HOLDER_TITLE = 'Người quản lý';
+export const USER_TITLE = 'Người sử dụng';
 export const STATUS_AT_TITLE = 'Ngày cập nhật trạng thái';
 
 function namedColumn(header: SheetCell[], title: string) {
   return header.findIndex((cell, i) => i > 8 && i < 30 && titleKey(cell).replace(/^mã người/, 'người') === titleKey(title));
 }
 
-/** The holder cell is "NV001 - Họ tên" or only the user's identifier. */
-export function heldBy(header: SheetCell[], identifier: string) {
-  const column = namedColumn(header, HOLDER_TITLE);
-  return (row: SheetCell[]) => column > 0 &&
-    cellText(row[column]).split(' - ')[0]!.trim().toLowerCase() === identifier.toLowerCase();
+/** A person's cell is "NV001 - Họ tên" or only the user's identifier. */
+export const personCode = (cell: unknown) => cellText(cell).split(' - ')[0]!.trim().toLowerCase();
+
+/** Rows that one of these people manages or uses. */
+export function belongsTo(header: SheetCell[], identifiers: string[]) {
+  const columns = [HOLDER_TITLE, USER_TITLE].map(title => namedColumn(header, title)).filter(i => i > 0);
+  const codes = new Set(identifiers.map(personCode));
+  return (row: SheetCell[]) => columns.some(i => codes.has(personCode(row[i])));
 }
 
 export function getNamed(values: SheetCell[][], row: SheetCell[] | undefined, title: string) {
@@ -66,19 +70,52 @@ function withCell(row: SheetCell[], column: number, value: string) {
   return next;
 }
 
-/** An imported file without the holder column keeps the holders already known for the plant. */
-export function carryHolders(values: SheetCell[][], source: SheetCell[][] | undefined) {
-  if (!source || namedColumn(values[0]!, HOLDER_TITLE) > 0) return;
-  const holders = new Map<string, string>();
-  for (const row of source.slice(1)) {
-    const holder = getNamed(source, row, HOLDER_TITLE);
-    if (holder) holders.set(bookKey(row), holder).set(cellText(row[4]), holder);
+/** An imported file without a person column keeps the people already known for the plant. */
+export function carryPeople(values: SheetCell[][], source: SheetCell[][] | undefined) {
+  if (!source) return;
+  for (const title of [HOLDER_TITLE, USER_TITLE]) {
+    if (namedColumn(values[0]!, title) > 0) continue;
+    const known = new Map<string, string>();
+    for (const row of source.slice(1)) {
+      const person = getNamed(source, row, title);
+      if (person) known.set(bookKey(row), person).set(cellText(row[4]), person);
+    }
+    for (let i = 1; i < values.length; i++) {
+      const row = values[i]!;
+      const person = known.get(bookKey(row)) ?? known.get(cellText(row[4]));
+      if (person && !isArchived(row)) setNamed(values, i, title, person);
+    }
   }
-  for (let i = 1; i < values.length; i++) {
-    const row = values[i]!;
-    const holder = holders.get(bookKey(row)) ?? holders.get(cellText(row[4]));
-    if (holder && !isArchived(row)) setNamed(values, i, HOLDER_TITLE, holder);
+}
+
+/** One line of the handover log. `parseMove` reads it back for an asset's history. */
+export const moveText = (assetCode: string, document: string, title: string, before: string, after: string) =>
+  `${assetCode} (${document}) ${title.toLowerCase()}: ${before || 'chưa giao'} → ${after || 'chưa giao'}`;
+
+export function parseMove(text: string, assetCode: string) {
+  const match = text.startsWith(`${assetCode} (`)
+    && /^(.*?)\) (người quản lý|người sử dụng): (.*) → (.*)$/.exec(text.slice(assetCode.length + 2));
+  return match ? { document: match[1]!, role: match[2]!, before: match[3]!, after: match[4]! } : null;
+}
+
+/** Who changed between the known book (or the previous period's) and an imported one. */
+export function personMoves(values: SheetCell[][], source: SheetCell[][] | undefined): string[] {
+  const moves: string[] = [];
+  for (const title of [HOLDER_TITLE, USER_TITLE]) {
+    const known = new Map<string, string>();
+    for (const row of source?.slice(1) ?? []) {
+      const person = getNamed(source!, row, title);
+      known.set(bookKey(row), person);
+      if (person || !known.has(cellText(row[4]))) known.set(cellText(row[4]), person);
+    }
+    for (const row of values.slice(1)) {
+      if (!bookKey(row) || isArchived(row)) continue;
+      const before = known.get(bookKey(row)) ?? known.get(cellText(row[4])) ?? '';
+      const after = getNamed(values, row, title);
+      if (personCode(before) !== personCode(after)) moves.push(moveText(cellText(row[4]), cellText(row[0]), title, before, after));
+    }
   }
+  return moves;
 }
 
 const plain = (value: unknown) => cellText(value).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase();
@@ -175,5 +212,13 @@ export const assetChange = z.discriminatedUnion('operation', [
     quantity: z.number().finite().min(0).max(1_000_000_000),
     statusCode: field(20),
     holder: z.string().trim().max(64).optional(),
+    usedBy: z.string().trim().max(64).optional(),
   }).strict(),
 ]);
+
+export const assetTransfer = z.object({
+  version: identity.version,
+  assets: z.array(z.object({ document: identity.document, assetCode: identity.assetCode }).strict()).min(1).max(200),
+  holder: z.string().trim().min(1).max(64).optional(),
+  usedBy: z.string().trim().min(1).max(64).optional(),
+}).strict().refine(v => v.holder || v.usedBy, 'Chọn người quản lý mới hoặc người sử dụng mới.');

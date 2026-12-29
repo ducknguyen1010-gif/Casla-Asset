@@ -203,8 +203,12 @@ export interface Store {
     next_before: number | null;
   }>;
   getAuditTrace(id: number): Promise<unknown | null>;
+  /** Audit rows that may change who manages or uses the asset, newest first. */
+  listHandovers(plant: string, assetCode: string): Promise<AuditRow[]>;
 }
 
+// shortcut: an asset's history shows its latest 100 changes, add paging when one asset passes that.
+const HANDOVER_LIMIT = 100;
 const escapeLike = (value: string) => value.replace(/[\\%_]/g, '\\$&');
 const num = (value: unknown): number => Number(value);
 const optNum = (value: unknown): number | null => (value === null || value === undefined ? null : Number(value));
@@ -1028,10 +1032,35 @@ export class SupabaseStore implements Store {
       if (entries.length >= input.limit) break;
     }
 
-    return {
-      entries,
-      next_before: entries.length === input.limit ? (entries.at(-1)?.id ?? null) : null,
-    };
+    // A search reads one stretch of rows at a time: with few matches in it, older rows are still unread.
+    const last = entries.length === input.limit ? entries.at(-1)!.id
+      : rawRows.length === fetchLimit ? num(rawRows.at(-1)!.id) : null;
+    return { entries, next_before: last };
+  }
+
+  async listHandovers(plant: string, assetCode: string): Promise<AuditRow[]> {
+    const rows = () => this.client.from('audit_log').select('*').eq('detail->>plant', plant)
+      .order('id', { ascending: false }).limit(HANDOVER_LIMIT);
+    // The list is matched as JSON text, so the code needs the same escaping.
+    const inList = `%"${escapeLike(JSON.stringify(assetCode).slice(1, -1))} (%`;
+    const [bulk, single] = await Promise.all([
+      rows().in('action', ['asset.transfer', 'book.uploaded']).like('detail->>moves', inList),
+      rows().in('action', ['asset.create', 'asset.update']).eq('target_id', assetCode),
+    ]);
+    const error = bulk.error ?? single.error;
+    if (error) throw new Error(`listHandovers failed: ${error.message}`);
+    const found = [...bulk.data ?? [], ...single.data ?? []].sort((a, b) => num(b.id) - num(a.id)).slice(0, HANDOVER_LIMIT);
+    const ids = [...new Set(found.flatMap(r => r.actor_user_id ? [String(r.actor_user_id)] : []))];
+    const { data: users, error: failed } = ids.length
+      ? await this.client.from('users').select('id, identifier, name').in('id', ids) : { data: [], error: null };
+    if (failed) throw new Error(`listHandovers failed: ${failed.message}`);
+    const actors = new Map((users ?? []).map(u => [String(u.id), u]));
+    return found.map(r => ({
+      id: num(r.id), actor_user_id: r.actor_user_id ? String(r.actor_user_id) : null, action: String(r.action),
+      target_type: r.target_type, target_id: r.target_id, detail: r.detail, created_at: num(r.created_at),
+      actor_identifier: actors.get(String(r.actor_user_id))?.identifier ?? null,
+      actor_name: actors.get(String(r.actor_user_id))?.name ?? null,
+    }));
   }
 
   async getAuditTrace(id: number): Promise<unknown | null> {
@@ -1556,6 +1585,16 @@ export class MemoryStore implements Store {
       entries,
       next_before: entries.length === input.limit ? (entries.at(-1)?.id ?? null) : null,
     };
+  }
+
+  async listHandovers(plant: string, assetCode: string): Promise<AuditRow[]> {
+    return this.audits.filter(a => a.detail?.plant === plant && (Array.isArray(a.detail.moves)
+      ? a.detail.moves.some(text => String(text).startsWith(`${assetCode} (`))
+      : ['asset.create', 'asset.update'].includes(a.action) && a.target_id === assetCode))
+      .reverse().slice(0, HANDOVER_LIMIT).map(a => {
+        const actor = a.actor_user_id ? this.users.get(a.actor_user_id) : undefined;
+        return { ...a, actor_identifier: actor?.identifier ?? null, actor_name: actor?.name ?? null };
+      });
   }
 
   async getAuditTrace(id: number): Promise<unknown | null> {

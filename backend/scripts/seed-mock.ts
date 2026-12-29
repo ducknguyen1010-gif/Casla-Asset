@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import fs from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
-import { bookKey, commitBookChange, getNamed, HOLDER_TITLE, isArchived, setNamed, validateBookValues, type SheetCell } from '../src/inventory/books';
+import { bookKey, commitBookChange, getNamed, HOLDER_TITLE, isArchived, setNamed, USER_TITLE, validateBookValues, type SheetCell } from '../src/inventory/books';
 import { cellText } from '../src/inventory/files';
 import type { MasterData } from '../src/inventory/master';
 import type { InventoryRecord } from '../src/inventory/records';
@@ -145,18 +145,38 @@ export async function seed(store: Store, actor: string, images: string[], now = 
   const password_hash = hashPassword('1234');
   const people = PLANTS.flatMap(({ plant, company_code }) => [
     { identifier: `HCNS${plant}`, group: 'manager' as const },
+    { identifier: `QLN${plant}`, group: 'lead' as const },
     { identifier: `IT${plant}`, group: 'it' as const },
     ...Array.from({ length: STAFF_PER_PLANT }, (_, i) => ({ identifier: `NV${plant}${pad(i + 1, 2)}`, group: 'staff' as const })),
   ].map(person => ({ ...person, plant, company_code,
     name: `${pick(FAMILY, person.identifier + 'f')} ${pick(MIDDLE, person.identifier + 'm')} ${pick(GIVEN, person.identifier + 'g')}` })));
   const { revision, ...policy } = await accessPolicy(store);
   let added = 0;
+  // Company managers cover several companies, so their own company code stays open and the plants set the limit.
+  for (const [identifier, name, companies] of [
+    ['QLCT01', 'Hoàng Đức Long', ['6710', '6720']], ['QLCT02', 'Lê Thu Phương', ['6730', '6740']],
+  ] as const) {
+    const user = await store.createUser({ identifier, name, company_code: '*', role: 'user', password_hash, must_change_password: false, now });
+    if (user === 'exists') continue;
+    policy.users[user.id] = { group: 'director', overrides: {},
+      plants: PLANTS.filter(p => companies.some(code => code === p.company_code)).map(p => `${p.company_code}:${p.plant}`) };
+    added++;
+  }
   await inChunks(people, 10, async ({ identifier, name, company_code, group, plant }) => {
     const user = await store.createUser({ identifier, name, company_code, role: 'user', password_hash, must_change_password: false, now });
     if (user === 'exists') return;
     policy.users[user.id] = { group, overrides: {}, plants: [`${company_code}:${plant}`] };
     added++;
   });
+  // A new team manager looks after the first four people of the plant.
+  for (const { plant } of PLANTS) {
+    const lead = await store.findUserByIdentifier(`QLN${plant}`);
+    const access = lead && policy.users[lead.id];
+    if (!access || access.group !== 'lead' || access.people) continue;
+    const team = await Promise.all([1, 2, 3, 4].map(i => store.findUserByIdentifier(`NV${plant}${pad(i, 2)}`)));
+    access.people = team.flatMap(user => user ? [user.id] : []);
+    added++;
+  }
   policy.since ||= now;
   if (added && !await store.savePolicy(revision, policy, actor, { identifier: `${added} tài khoản mock`, change: { groups: policy.groups } })) {
     throw new Error('Phân quyền vừa thay đổi. Tài khoản mock mới đang ở nhóm mặc định, hãy gán lại trên Admin.');
@@ -169,6 +189,8 @@ export async function seed(store: Store, actor: string, images: string[], now = 
       if (user && !user.disabled_at && user.company_code === company_code) staff.push({ ...staff[0]!, identifier, name: user.name });
     }
     const holder = (code: string) => { const { identifier, name } = pick(staff, code + 'holder'); return `${identifier} - ${name}`; };
+    // Most people use what they manage; the rest is lent to a colleague.
+    const user = (code: string, manager: string) => chance(code + 'lent') < 0.7 ? manager : holder(code + 'user');
     const assets = plantAssets(plant);
 
     await store.upsertAssetMedia(assets.flatMap(asset => {
@@ -188,6 +210,7 @@ export async function seed(store: Store, actor: string, images: string[], now = 
         setNamed(values, i, HOLDER_TITLE, holder(cellText(row[4])));
         changed = true;
       });
+      const usersKnown = values[0]!.some(cell => cell === USER_TITLE);
       for (const asset of assets) {
         const row = [asset.document, period, asset.department, departmentName(plant, asset.department), asset.code, asset.name,
           asset.unit, asset.quantity, label(statusOf(asset.code, period))];
@@ -197,6 +220,13 @@ export async function seed(store: Store, actor: string, images: string[], now = 
         if (chance(asset.code + 'assigned') < 0.92) setNamed(values, values.length - 1, HOLDER_TITLE, holder(asset.code));
         changed = true;
       }
+      // Books from before the user column get it once; later edits are kept.
+      if (!usersKnown) values.forEach((row, i) => {
+        const manager = getNamed(values, row, HOLDER_TITLE);
+        if (!i || isArchived(row) || !manager) return;
+        setNamed(values, i, USER_TITLE, user(cellText(row[4]), manager));
+        changed = true;
+      });
       const version = Math.max(now, (book?.updated_at ?? 0) + 1);
       if (book && changed) {
         await commitBookChange(store, book, values, actor, version, { action: 'book.uploaded', targetType: 'book', targetId: `${plant}-${period}` });

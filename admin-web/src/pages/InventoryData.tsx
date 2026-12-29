@@ -3,12 +3,9 @@ import { Badge, ErrorNote, Field } from '../components/ui';
 import {
   type InventoryBookSummary,
   type MasterPlant,
-  type ReportSummary,
   archiveBook,
-  exportReportExcel,
   getMasterData,
   listBooks,
-  listReports,
   uploadBook,
 } from '../lib/api';
 import { type ParsedBook, parseBookFile } from '../lib/bookFile';
@@ -23,16 +20,14 @@ function currentPeriodCode(): string {
   return `${mm}${yy}`;
 }
 
-export function InventoryDataPage() {
+export function InventoryDataPage({ view }: { view: 'books' | 'book-upload' }) {
   const [books, setBooks] = useState<InventoryBookSummary[]>([]);
-  const [reports, setReports] = useState<ReportSummary[]>([]);
   const [plants, setPlants] = useState<MasterPlant[]>([]);
   const [plant, setPlant] = useState('');
   const [period, setPeriod] = useState(currentPeriodCode());
   const [file, setFile] = useState<{ name: string; parsed: ParsedBook } | null>(null);
   const [reading, setReading] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [exporting, setExporting] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -42,9 +37,8 @@ export function InventoryDataPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [bookRes, reportRes, masterRes] = await Promise.all([listBooks(), listReports(), getMasterData()]);
+      const [bookRes, masterRes] = await Promise.all([listBooks(), getMasterData()]);
       setBooks(bookRes.books);
-      setReports(reportRes.reports);
       const list = masterRes.plants ?? [];
       setPlants(list);
       setPlant((prev) => prev || list[0]?.plant || '');
@@ -109,7 +103,7 @@ export function InventoryDataPage() {
   }
 
   async function handleArchiveBook(book: InventoryBookSummary) {
-    if (!window.confirm(`Đánh dấu xóa sổ DataKK ${book.plant} kỳ ${formatPeriod(book.period)}? Sổ sẽ ẩn khỏi Portal. Có thể khôi phục trong tab Đã đánh dấu xóa.`)) return;
+    if (!window.confirm(`Đánh dấu xóa sổ DataKK ${book.plant} kỳ ${formatPeriod(book.period)}? Sổ sẽ ẩn khỏi Portal. Có thể khôi phục trong mục Đã đánh dấu xóa.`)) return;
     const key = `${book.plant}-${book.period}`;
     setDeleting(key);
     setError(null);
@@ -125,26 +119,12 @@ export function InventoryDataPage() {
     }
   }
 
-  async function handleExport(report: ReportSummary) {
-    const key = `${report.plant}-${report.period}`;
-    setExporting(key);
-    setError(null);
-    try {
-      await exportReportExcel(report.plant, report.period);
-    } catch (failure) {
-      setError(describeError(failure));
-    } finally {
-      setExporting(null);
-    }
-  }
-
   const parsed = file?.parsed ?? null;
   const canSave = parsed !== null && !parsed.fileError && parsed.errors.length === 0 && !saving;
 
   return (
     <section className="stack">
       <div className="toolbar">
-        <strong>Dữ liệu kiểm kê (Supabase) &amp; Xuất Excel</strong>
         <span className="toolbar-spacer" />
         <button type="button" className="button button-small" onClick={() => void load()} disabled={loading}>
           {loading ? 'Đang tải…' : 'Tải lại'}
@@ -154,8 +134,7 @@ export function InventoryDataPage() {
       <ErrorNote message={error} />
       {notice && <p className="note note-good">{notice}</p>}
 
-      <div className="panel stack">
-        <h2>Tải lên dữ liệu sổ sách (DataKK)</h2>
+      {view === 'book-upload' && <div className="panel stack">
         <p className="muted">
           Dữ liệu được lưu trực tiếp trong Supabase (không cần OneDrive). Chọn Plant, Kỳ (MMYY) và file Excel (.xlsx) có
           sheet <strong>DataKK</strong> (hoặc sheet đầu tiên đúng cấu trúc).
@@ -252,60 +231,9 @@ export function InventoryDataPage() {
             </div>
           </div>
         )}
-      </div>
+      </div>}
 
-      <div className="panel stack">
-        <h2>Biên bản kiểm kê &amp; Xuất Excel</h2>
-        <div className="table-wrap">
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Plant · kỳ</th>
-                <th>Tổng dòng</th>
-                <th>Đang hiệu lực</th>
-                <th>Đánh dấu xoá</th>
-                <th>Ghi gần nhất</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {reports.map((report) => {
-                const key = `${report.plant}-${report.period}`;
-                return (
-                  <tr key={key}>
-                    <td className="mono">
-                      {report.plant} · {formatPeriod(report.period)}
-                    </td>
-                    <td>{report.rows}</td>
-                    <td>
-                      <Badge tone="good">{report.active_rows}</Badge>
-                    </td>
-                    <td>
-                      {report.deleted_rows > 0 ? <Badge tone="warn">{report.deleted_rows}</Badge> : '0'}
-                    </td>
-                    <td className="nowrap">{report.last_received_at ? formatDateTime(report.last_received_at) : '—'}</td>
-                    <td className="actions">
-                      <button
-                        type="button"
-                        className="button button-primary button-small"
-                        disabled={exporting !== null}
-                        onClick={() => void handleExport(report)}
-                      >
-                        {exporting === key ? 'Đang xuất…' : 'Xuất Excel (.xlsx)'}
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          {reports.length === 0 && <p className="empty">{loading ? 'Đang tải…' : 'Chưa có dữ liệu kiểm kê nào.'}</p>}
-        </div>
-      </div>
-
-      <div className="panel stack">
-        <h2>Danh sách DataKK đã tải lên</h2>
-        <div className="table-wrap">
+      {view === 'books' && <div className="table-wrap">
           <table className="table">
             <thead>
               <tr>
@@ -343,8 +271,7 @@ export function InventoryDataPage() {
             </tbody>
           </table>
           {books.length === 0 && <p className="empty">{loading ? 'Đang tải…' : 'Chưa tải file DataKK nào.'}</p>}
-        </div>
-      </div>
+        </div>}
     </section>
   );
 }

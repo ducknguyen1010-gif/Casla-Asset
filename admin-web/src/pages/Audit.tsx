@@ -32,6 +32,10 @@ const FIELD_LABEL: Record<string, string> = {
   document: 'chứng từ',
   holder_before: 'người quản lý trước',
   holder: 'người quản lý',
+  used_by_before: 'người sử dụng trước',
+  used_by: 'người sử dụng',
+  moves: 'bàn giao',
+  moves_total: 'tổng số thay đổi người',
   before: 'trước',
   after: 'sau',
   period: 'kỳ',
@@ -55,6 +59,7 @@ function formatValue(key: string, value: unknown): string {
   if ((key === 'before' || key === 'after') && Array.isArray(value)) {
     return `${value[5]} · ${value[7]} ${value[6]} · ${value[2]} (${value[3]}) · ${value[8]}`;
   }
+  if (Array.isArray(value)) return value.join('; ');
   return String(value ?? '—');
 }
 
@@ -62,14 +67,16 @@ function formatValue(key: string, value: unknown): string {
 function describeDetail(entry: AuditEntry): string {
   const detail = entry.detail ?? {};
   if (entry.action === 'access.update' && detail.change) {
-    const change = detail.change as Assignment | { groups: Matrix };
+    const change = detail.change as Assignment | { groups: Matrix; names?: Record<string, string> };
+    // Entries keep the names of their time; older ones only have the id.
     if ('groups' in change) return Object.entries(change.groups).map(([group, list]) =>
-      titles[group as keyof Matrix] + ' — ' + (list.includes('view') ? list.map(k => actions[k]).join(', ') : 'Không có quyền')
+      (change.names?.[group] ?? titles[group] ?? group) + ' — ' + (list.includes('view') ? list.map(k => actions[k]).join(', ') : 'Không có quyền')
     ).join(' · ');
     const exceptions = Object.entries(change.overrides).map(([k, v]) => (v ? '+ ' : '− ') + actions[k as Right]);
     const plants = change.plants === undefined ? 'Giữ nguyên nhà máy' :
       change.plants === null ? 'Theo công ty' : change.plants.join(', ') || 'Không có nhà máy';
-    return [titles[change.group], ...exceptions, plants].join(' · ');
+    const people = typeof detail.people === 'string' && detail.people && 'Nhân viên phụ trách: ' + detail.people;
+    return [detail.title ?? titles[change.group] ?? change.group, ...exceptions, plants, people].filter(Boolean).join(' · ');
   }
   const { identifier: _identifier, has_trace: _hasTrace, changes, ...rest } = detail as Record<string, unknown> & {
     changes?: Record<string, unknown>;
@@ -167,7 +174,7 @@ export function AuditPage() {
             ))}
           </tbody>
         </table>
-        {entries.length === 0 && !loading && <p className="empty">Chưa có hoạt động nào.</p>}
+        {entries.length === 0 && !loading && <p className="empty">{cursor === null ? 'Chưa có hoạt động nào.' : 'Chưa thấy trong các hoạt động gần đây. Bấm Tải thêm để tìm cũ hơn.'}</p>}
         {entries.length === 0 && loading && <p className="empty">Đang tải…</p>}
       </div>
       {cursor !== null && (

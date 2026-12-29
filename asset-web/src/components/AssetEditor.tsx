@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { showDialog } from '../../../design-system/dialog';
-import { changeAsset, getMaster, type MasterData, type PeriodSummary } from '../lib/api';
+import { changeAsset, getMaster, getPeople, type MasterData, type PeriodSummary, type Person } from '../lib/api';
+import { PeopleOptions, personCode } from './TransferDialog';
 import { formatPeriod, isRepairStatus, splitStatus, type AssetViewModel } from '../lib/assets';
 
 export type AssetEdit = { operation: 'create'; asset?: undefined } |
@@ -23,11 +24,14 @@ export function AssetEditor({ edit, canAssign, periods, versions, onClose, onSav
     books.length === 1 ? `${books[0]!.plant}-${books[0]!.period}` : '');
   const [plant, period] = scope.split('-');
   const [master, setMaster] = useState<MasterData>();
+  const [people, setPeople] = useState<Person[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
     if (!archive) void getMaster().then(setMaster).catch(() => setError('Không tải được danh mục. Đóng và mở lại để thử lại.'));
-  }, [archive]);
+    // Only suggestions: a code can still be typed when the list is missing.
+    if (canAssign && !archive && !repair) void getPeople().then(setPeople).catch(() => {});
+  }, [archive, repair, canAssign]);
 
   const departments = master?.departments.filter(d => d.plant === plant) ?? [];
   const statuses = master?.statuses.filter(s => !repair || isRepairStatus(s.name)) ?? [];
@@ -48,7 +52,7 @@ export function AssetEditor({ edit, canAssign, periods, versions, onClose, onSav
         assetCode: asset?.assetCode ?? text('assetCode'),
         ...(repair && { statusCode: text('statusCode') }),
         ...(!archive && !repair && {
-          ...(canAssign && { holder: text('holder').split(' - ')[0]!.trim() }),
+          ...(canAssign && { holder: personCode(text('holder')), usedBy: personCode(text('usedBy')) }),
           assetName: text('assetName'), departmentCode: text('departmentCode'),
           unit: text('unit'), quantity: Number(text('quantity')), statusCode: text('statusCode'),
         }),
@@ -106,9 +110,15 @@ export function AssetEditor({ edit, canAssign, periods, versions, onClose, onSav
                 {statuses.map(s => <option key={s.code} value={s.code}>{s.code} · {s.name}</option>)}
               </select>
             </label>
-            {canAssign && !repair && <label>Mã người quản lý
-              <input name="holder" maxLength={200} defaultValue={asset?.holder} placeholder="Ví dụ NV001, để trống nếu chưa giao" />
-            </label>}
+            {canAssign && !repair && <>
+              <label>Người quản lý
+                <input name="holder" list="editor-people" autoComplete="off" maxLength={200} defaultValue={asset?.holder} placeholder="Ví dụ NV001, để trống nếu chưa giao" />
+              </label>
+              <label>Người sử dụng
+                <input name="usedBy" list="editor-people" autoComplete="off" maxLength={200} defaultValue={asset?.usedBy} placeholder="Nhân viên đang dùng thiết bị" />
+              </label>
+              <PeopleOptions id="editor-people" people={people} />
+            </>}
           </fieldset>
         )}
         {error && <p role="alert" className="notice notice-error">{error}</p>}

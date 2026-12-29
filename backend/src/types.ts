@@ -15,7 +15,7 @@ export interface AccessClaims {
 export type AppEnv = {
   Variables: {
     auth: AccessClaims;
-    inventoryUser: { rights: import('./lib/access').Right[]; plants: string[] | null; identifier: string; company_code: string };
+    inventoryUser: { rights: import('./lib/access').Right[]; plants: string[] | null; identifier: string; team: string[]; company_code: string };
     db: Store;
     cfg: AppConfig;
   };

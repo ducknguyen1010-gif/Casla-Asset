@@ -1,13 +1,18 @@
 import { ArchivesPage } from './pages/Archives';
 import { useCallback, useEffect, useState } from 'react';
+import { Shell } from './components/Shell';
 import { Modal } from './components/ui';
 import { ApiError, type User, hasStoredSession, logout, onSessionEnded, refreshSession } from './lib/api';
 import { describeError } from './lib/messages';
+import { findPage } from './lib/nav';
+import { AssignAssetsPage } from './pages/AssignAssets';
+import { TitlesPage } from './pages/Titles';
 import { AuditPage } from './pages/Audit';
 import { ImportPage } from './pages/Import';
 import { InventoryDataPage } from './pages/InventoryData';
 import { ChangePasswordForm, LoginPage } from './pages/Login';
 import { MasterDataPage } from './pages/MasterData';
+import { ReportsPage } from './pages/Reports';
 import { ReleasesPage } from './pages/Releases';
 import { SyncPage } from './pages/Sync';
 import { UsersPage } from './pages/Users';
@@ -18,24 +23,17 @@ type Phase =
   | { kind: 'signedOut'; notice: string | null }
   | { kind: 'signedIn'; user: User };
 
-type Tab = 'users' | 'import' | 'master' | 'data' | 'releases' | 'sync' | 'audit' | 'archives';
-
-const TABS: { id: Tab; label: string }[] = [
-  { id: 'users', label: 'Người dùng' },
-  { id: 'import', label: 'Import' },
-  { id: 'master', label: 'Danh mục' },
-  { id: 'data', label: 'Dữ liệu & Xuất Excel' },
-  { id: 'archives', label: 'Đã đánh dấu xóa' },
-  { id: 'releases', label: 'Phiên bản app' },
-  { id: 'sync', label: 'Đồng bộ' },
-  { id: 'audit', label: 'Nhật ký' },
-];
-
 export default function App() {
   const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
-  const [tab, setTab] = useState<Tab>('users');
+  const [current, setCurrent] = useState(() => findPage(location.hash));
   const [usersVersion, setUsersVersion] = useState(0);
   const [changingPassword, setChangingPassword] = useState(false);
+
+  useEffect(() => {
+    const follow = () => setCurrent(findPage(location.hash));
+    window.addEventListener('hashchange', follow);
+    return () => window.removeEventListener('hashchange', follow);
+  }, []);
 
   const restore = useCallback(() => {
     if (!hasStoredSession()) return setPhase({ kind: 'signedOut', notice: null });
@@ -87,6 +85,7 @@ export default function App() {
   }
 
   const { user } = phase;
+  const page = current.page.id;
 
   if (user.must_change_password) {
     return (
@@ -104,45 +103,22 @@ export default function App() {
 
   return (
     <>
-      <header className="topbar">
-        <strong className="brand">CASLA · Quản trị tài sản</strong>
-        <nav className="tabs" aria-label="Mục quản trị">
-          {TABS.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className={item.id === tab ? 'tab tab-active' : 'tab'}
-              aria-current={item.id === tab ? 'page' : undefined}
-              onClick={() => setTab(item.id)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </nav>
-        <span className="toolbar-spacer" />
-        <span className="muted">
-          {user.name} ({user.identifier})
-        </span>
-        <button type="button" className="button button-small" onClick={() => setChangingPassword(true)}>
-          Đổi mật khẩu
-        </button>
-        <button type="button" className="button button-small" onClick={() => void logout()}>
-          Đăng xuất
-        </button>
-      </header>
-
-      <main className="content">
-        {tab === 'users' && <UsersPage key={usersVersion} currentUser={user} />}
-        <div hidden={tab !== 'import'}>
+      <Shell user={user} current={current} onChangePassword={() => setChangingPassword(true)} onLogout={() => void logout()}>
+        {page === 'users' && <UsersPage key={usersVersion} currentUser={user} />}
+        {page === 'assign' && <AssignAssetsPage />}
+        {page === 'access' && <TitlesPage />}
+        {/* Kept while hidden: a running import and its new passwords must survive a look at another page. */}
+        <div hidden={page !== 'users-import'}>
           <ImportPage onImported={() => setUsersVersion((version) => version + 1)} />
         </div>
-        {tab === 'master' && <MasterDataPage />}
-        {tab === 'data' && <InventoryDataPage />}
-        {tab === 'releases' && <ReleasesPage />}
-        {tab === 'sync' && <SyncPage />}
-        {tab === 'archives' && <ArchivesPage />}
-        {tab === 'audit' && <AuditPage />}
-      </main>
+        {(page === 'plants' || page === 'statuses' || page === 'departments' || page === 'master-import') && <MasterDataPage key={page} view={page} />}
+        {(page === 'books' || page === 'book-upload') && <InventoryDataPage key={page} view={page} />}
+        {page === 'archives' && <ArchivesPage />}
+        {page === 'reports' && <ReportsPage />}
+        {(page === 'devices' || page === 'failures') && <SyncPage key={page} view={page} />}
+        {page === 'releases' && <ReleasesPage />}
+        {page === 'audit' && <AuditPage />}
+      </Shell>
 
       {changingPassword && (
         <Modal title="Đổi mật khẩu" onClose={() => setChangingPassword(false)}>

@@ -6,24 +6,42 @@ export type Role = 'admin' | 'user';
 export const ALL_COMPANIES = '*';
 export const COMPANY_CODE_PATTERN = /^(\*|[0-9A-Za-z]{1,10})$/;
 
-export const titles = { staff: 'Nhân viên', specialist: 'Chuyên viên', manager: 'Quản lý', it: 'IT', legacy: 'Chưa gán' };
-export const actions = { view: 'Xem tài sản đứng tên', view_all: 'Xem toàn bộ tài sản nhà máy', create: 'Tạo tài sản', update: 'Sửa tài sản',
+// Built-in title ids, in display order. Admins may add titles and rename these.
+export const titles: Partial<Record<string, string>> = { staff: 'Nhân viên', specialist: 'Chuyên viên', lead: 'Quản lý nhóm',
+  manager: 'Quản lý nhà máy', director: 'Quản lý công ty', it: 'IT', legacy: 'Chưa gán' };
+const BUILT_IN = Object.keys(titles);
+/** Ids in display order: the database does not keep key order. */
+export function titleIds(names: Record<string, string>) {
+  const rank = (id: string) => BUILT_IN.includes(id) ? BUILT_IN.indexOf(id) : BUILT_IN.length;
+  return Object.keys(names).sort((a, b) => rank(a) - rank(b) || names[a]!.localeCompare(names[b]!, 'vi'));
+}
+export const titleScopes: Partial<Record<string, string>> = {
+  staff: 'Chỉ xem tài sản mình quản lý hoặc đang sử dụng.',
+  specialist: 'Phụ trách tài sản của các nhà máy được chọn.',
+  lead: 'Chỉ xem tài sản của mình và của các nhân viên được chọn.',
+  manager: 'Phụ trách các nhà máy được chọn trong một công ty.',
+  director: 'Phụ trách một hoặc nhiều công ty.',
+  it: 'Cập nhật sửa chữa cho thiết bị của các nhà máy được chọn.',
+};
+export const actions = { view: 'Xem tài sản đứng tên, đang sử dụng', view_all: 'Xem toàn bộ tài sản nhà máy', create: 'Tạo tài sản', update: 'Sửa tài sản',
+  transfer: 'Giao, bàn giao tài sản',
   archive: 'Đánh dấu xóa tài sản', repair: 'Cập nhật sửa chữa, hủy phế', print: 'In tem QR', export: 'Xuất và in báo cáo', count: 'Ghi và chỉnh kiểm kê' };
-export type Group = keyof typeof titles;
+export type Group = string;
 export type Right = keyof typeof actions;
 export type Matrix = Record<Group, Right[]>;
 export interface Assignment {
   group: Group;
   overrides: Partial<Record<Right, boolean>>;
   plants: string[] | null;
+  people?: string[];
 }
-export const getAccess = () => request<{ groups: Matrix; revision: number }>('GET', '/admin/access');
-export const saveAccess = (body: { revision: number } & ({ groups: Matrix } |
+export const getAccess = () => request<{ groups: Matrix; names: Record<Group, string>; revision: number }>('GET', '/admin/access');
+export const saveAccess = (body: { revision: number } & ({ groups: Matrix; names: Record<Group, string> } |
   (Omit<Assignment, 'plants'> & { ids: string[]; plants?: string[] | null }))) =>
   request('POST', '/admin/access', body);
 
 export interface User {
-  access?: Assignment;
+  access?: Assignment & { rights?: Right[] };
   revision?: number;
   id: string;
   identifier: string;
@@ -257,6 +275,16 @@ export function listUsers(params: UserListParams = {}): Promise<UserList> {
   return request('GET', `/admin/users${query ? `?${query}` : ''}`);
 }
 
+/** Every account that is not deleted. */
+export async function listAllUsers(): Promise<User[]> {
+  const all: User[] = [];
+  for (;;) {
+    const { users, total } = await listUsers({ limit: 200, offset: all.length });
+    all.push(...users);
+    if (!users.length || all.length >= total) return all;
+  }
+}
+
 export async function createUser(input: {
   identifier: string;
   name: string;
@@ -396,6 +424,14 @@ export function uploadBook(
 ): Promise<{ ok: boolean; plant: string; period: string; row_count: number }> {
   return request('PUT', `/admin/books/${encodeURIComponent(plant)}/${encodeURIComponent(period)}`, { values });
 }
+
+/** Uses the same endpoints as Portal. `book` is "plant/period". */
+export const getBookAssets = (book: string) =>
+  request<{ values: (string | number)[][]; version?: number }>('GET', `/inventory/${book}/data?portal=1`);
+
+export const transferAssets = (book: string, body: {
+  version: number; assets: { document: string; assetCode: string }[]; holder?: string; usedBy?: string;
+}) => request<{ moved: number }>('POST', `/inventory/${book}/transfer`, body);
 
 export function archiveBook(book: InventoryBookSummary): Promise<void> {
   return request('DELETE', `/admin/books/${book.plant}/${book.period}?version=${book.updated_at}`);

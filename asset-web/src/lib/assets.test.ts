@@ -77,10 +77,10 @@ describe('asset-web data aggregator', () => {
 
   it('reads the holder and lets a later repair status win over an older scan only', () => {
     const at = (statusAt: string) => mergeAssets(parseBookSheet([
-      [...bookValues[0]!, 'Ghi chú', 'Mã người quản lý', 'Ngày cập nhật trạng thái'],
-      ['DOC01', '1226', 'BP1', 'Sản xuất', 'TS001', 'Máy', 'Cái', 2, '06 - Đang sửa chữa', '', 'NV001 - Quân', statusAt],
+      [...bookValues[0]!, 'Ghi chú', 'Mã người quản lý', 'Ngày cập nhật trạng thái', 'Người sử dụng'],
+      ['DOC01', '1226', 'BP1', 'Sản xuất', 'TS001', 'Máy', 'Cái', 2, '06 - Đang sửa chữa', '', 'NV001 - Quân', statusAt, 'NV002 - Chi'],
     ]), parseCountSheet(countValues)).find(a => a.assetCode === 'TS001')!;
-    expect(at('02/01/2027 08:00:00')).toMatchObject({ holder: 'NV001 - Quân', latestStatus: '06 - Đang sửa chữa', semanticStatus: 'MAINTENANCE' });
+    expect(at('02/01/2027 08:00:00')).toMatchObject({ holder: 'NV001 - Quân', usedBy: 'NV002 - Chi', latestStatus: '06 - Đang sửa chữa', semanticStatus: 'MAINTENANCE' });
     expect(at('30/11/2026 08:00:00')).toMatchObject({ latestStatus: '01 - Đang sử dụng', semanticStatus: 'IN_USE' });
   });
 

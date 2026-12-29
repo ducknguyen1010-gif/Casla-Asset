@@ -5,6 +5,8 @@ const ERROR_TEXT: Record<string, string> = {
   admin_only: 'Chỉ tài khoản quản trị mới đăng nhập được vào trang này.',
   forbidden: 'Bạn không có quyền thực hiện thao tác này.',
   session_invalid: 'Phiên đăng nhập đã kết thúc. Hãy đăng nhập lại.',
+  invalid_people: 'Có nhân viên đã bị xóa hoặc khác công ty. Hãy chọn lại nhân viên phụ trách.',
+  invalid_titles: 'Tên chức danh bị trùng, quá 50 chức danh hoặc thiếu chức danh mặc định.',
   access_conflict: 'Quyền đã thay đổi. Đóng cửa sổ và tải lại danh sách trước khi lưu.',
   password_conflict: 'Mật khẩu vừa được đổi ở một tab hoặc thao tác khác của bạn.',
   password_change_required: 'Bạn cần đổi mật khẩu tạm trước khi tiếp tục.',
@@ -24,6 +26,8 @@ const ERROR_TEXT: Record<string, string> = {
 export function describeError(error: unknown): string {
   if (error instanceof NetworkError) return `${error.message} Kiểm tra backend local đang chạy.`;
   if (error instanceof ApiError) {
+    // The server names the people still holding the title.
+    if (error.code === 'title_in_use') return `${error.message} Gán họ sang chức danh khác rồi mới xóa.`;
     const text = ERROR_TEXT[error.code] ?? `Lỗi ${error.status}: ${error.message}`;
     if (error.code === 'invalid_request' && Array.isArray(error.details)) {
       const fields = (error.details as { path?: string; message?: string }[])
@@ -63,6 +67,7 @@ export const ACTION_LABEL: Record<string, string> = {
   'asset.update': 'Sửa tài sản',
   'asset.archive': 'Đánh dấu xóa tài sản',
   'asset.repair': 'Cập nhật sửa chữa, hủy phế',
+  'asset.transfer': 'Giao, bàn giao tài sản',
   'book.uploaded': 'Tải lên dữ liệu DataKK',
   'book.deleted': 'Xóa DataKK (nhật ký cũ)',
   'book.archive': 'Đánh dấu xóa DataKK',
